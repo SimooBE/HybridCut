@@ -131,11 +131,13 @@ pub fn UpdateModal(found: Option<UpdateInfo>, on_close: EventHandler<()>) -> Ele
         Phase::Downloading(p) => {
             let pct = (p * 100.0).round() as u32;
             rsx! {
-                h2 { class: "text-sm font-semibold text-zinc-100", "Downloading update" }
-                div { class: "mt-3 h-1.5 w-full bg-zinc-800 rounded-full overflow-hidden",
-                    div { class: "h-full bg-[#e2ff22]", style: "width: {pct}%;" }
+                div { class: "flex items-center justify-between gap-3",
+                    h2 { class: "text-sm font-semibold text-zinc-100", "Downloading update" }
+                    span { class: "text-xs text-zinc-400 tabular-nums shrink-0", "{pct}%" }
                 }
-                p { class: "text-[11px] text-zinc-500 mt-1.5", "{pct}%" }
+                div { class: "mt-3 h-3 w-full bg-zinc-800 rounded-full overflow-hidden",
+                    div { class: "h-full rounded-full bg-teal-500", style: "width: {pct}%;" }
+                }
             }
         }
         Phase::Installing => rsx! {
