@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=HybridCut
+Comment=Trim, split and join videos
+Exec=hybridcut %f
+Icon=hybridcut
+Terminal=false
+Categories=AudioVideo;Video;AudioVideoEditing;
+MimeType=application/x-hybridcut;video/mp4;video/quicktime;video/x-matroska;video/webm;video/x-msvideo;video/mp2t;
+Keywords=video;cut;trim;split;join;
+StartupWMClass=hybridcut

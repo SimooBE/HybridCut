@@ -1,0 +1,101 @@
+# Working with clips
+
+A clip is a part of the video you want to keep. This page shows what you can do with your clips before you export them.
+
+**I want to:** [Edit one clip](#edit-one-clip) · [Select several clips](#select-several-clips) · [Change the order](#change-the-order) · [Cut a long video into pieces](#cut-a-long-video-into-pieces) · [Keep what I left out](#keep-what-i-left-out) · [Repeat a clip](#repeat-a-clip) · [Add clips from a list of times](#add-clips-from-a-list-of-times) · [Check the result](#check-the-result)
+
+## Edit one clip
+
+Click a clip to work on it. The playhead jumps to its first frame. Double-click a clip to play it.
+
+<img src="images/clip-card.png" width="526" alt="A clip card with numbered controls">
+
+| | Control | What it does |
+| :---: | :--- | :--- |
+| **1** | Handle | Drag to change the order of the clips |
+| **2** | Color | Click to pick another color |
+| **3** | Name | Click to rename the clip. Export can use these names for your files. |
+| **4** | Arrows | Move the clip one place up or down |
+| **5** | Loop | [Repeat the clip](#repeat-a-clip) |
+| **6** | Jump | Go to the start of the clip |
+| **7** | Sound | Mute only this clip |
+| **8** | Delete | Remove the clip from the list. Your video file is not touched. |
+
+Below the controls you see the clip's first frame (In), last frame (Out), length and number of frames.
+
+## Select several clips
+
+- <kbd>Ctrl</kbd> + click adds or removes one clip.
+- <kbd>Shift</kbd> + click selects everything in between.
+- <kbd>Ctrl</kbd> + <kbd>A</kbd> selects all clips.
+
+With several clips selected, you can:
+
+| Action | How |
+| :--- | :--- |
+| Make copies | <kbd>Ctrl</kbd> + <kbd>D</kbd> |
+| Join them into one clip | **Clips > Combine Selected Clips** |
+| Remove them | <kbd>Delete</kbd>, then confirm |
+| Export only these | Choose **Selected only** in the export window |
+
+> [!NOTE]
+> Combining makes one clip from the start of the earliest to the end of the latest. Anything between them is included too.
+
+## Change the order
+
+Drag a clip by its handle, or use the arrows. The order matters when you export with **Merge into one file**: the clips are joined from top to bottom, and each clip brings its own sound with it.
+
+**Clips > Sort Clips by Time** puts them back in the order of the video. **Shuffle Clips Order** mixes them at random.
+
+## Cut a long video into pieces
+
+Choose **Clips > Create Clips** and pick a way to divide the video:
+
+| Tab | Example |
+| :--- | :--- |
+| **Fixed Duration** | A new clip every 60 seconds |
+| **Byte-Sized** | Pieces that fit a file size limit, for chat apps or email |
+| **Number of Clips** | 4 clips of equal length |
+| **Random Clips** | 10 short clips from anywhere in the video |
+
+The first three can divide the entire video or only the active clip.
+
+> [!IMPORTANT]
+> Dividing the entire video, or making random clips, replaces the clips you already have. Press <kbd>Ctrl</kbd> + <kbd>Z</kbd> to get them back.
+
+Byte-Sized estimates the length from the average size of your video, so a busy scene can end up a little over the limit.
+
+## Keep what I left out
+
+Sometimes it is easier to mark what you *don't* want, such as the ads in a recording. Make a clip for each of those parts, then choose **Clips > Invert All Clips on Timeline**. Your clips now cover everything else.
+
+## Repeat a clip
+
+1. Click the loop icon on the clip.
+2. Enter an amount, and choose **times** or a length of time.
+3. Click **Apply**.
+
+**3 times** means the clip plays three times in total. If you choose a length instead, the clip keeps repeating until that much time is added.
+
+## Add clips from a list of times
+
+Do you have the times in a note or a spreadsheet? Copy them, click the clipboard icon at the top of the Clips list, and choose how they are written. Put one clip on each line, first the start and then the end:
+
+```
+00:01:15 00:01:42
+00:03:00 00:03:20
+```
+
+Frame numbers work too.
+
+To go the other way, choose **Clips > Copy Clip List**. It turns your clips into a list of times, YouTube chapters or a spreadsheet file.
+
+## Check the result
+
+Click **Play Cuts Only**, the first button on the right under the video. HybridCut then skips everything outside your clips, so you see what stays before you export.
+
+It plays the clips in the order of the video, even if you changed their order in the list.
+
+---
+
+**Next:** [Tools](tools.md) · **Back to:** [Export modes](export-modes.md) · [All pages](README.md)

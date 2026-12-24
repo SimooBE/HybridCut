@@ -1,0 +1,9 @@
+# GitHub Linguist Language Statistics
+*.rs linguist-language=Rust
+assets/*.css linguist-language=CSS
+resources/** linguist-vendored
+*.bat linguist-documentation
+
+# Linux files keep Linux line endings
+*.sh text eol=lf
+linux/* text eol=lf

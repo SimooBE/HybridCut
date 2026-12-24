@@ -1,0 +1,20 @@
+FFmpeg in HybridCut
+===================
+
+HybridCut runs FFmpeg (ffmpeg.exe, ffprobe.exe and the av*.dll and sw*.dll
+files in this folder) as a separate program. FFmpeg is not part of HybridCut
+and was not changed.
+
+Version:     n8.0-23-gd1f31a829d-20251022 (64-bit Windows, GPL, shared)
+License:     GNU General Public License, version 3 or later
+             (full text in FFMPEG-LICENSE.txt)
+Website:     https://ffmpeg.org
+
+Source code
+-----------
+FFmpeg, at the exact version used here:
+  https://github.com/FFmpeg/FFmpeg/tree/d1f31a829d
+Build scripts, with the source of every library included in the build:
+  https://github.com/BtbN/FFmpeg-Builds
+
+FFmpeg is a trademark of Fabrice Bellard, originator of the FFmpeg project.
