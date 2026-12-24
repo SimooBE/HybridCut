@@ -13,6 +13,17 @@ enum Phase {
     Failed(String),
 }
 
+/// The release text as lines for the "What's new" box. Stops at "How to update", which is only
+/// meant for people reading the release page.
+fn note_lines(notes: &str) -> Vec<String> {
+    notes
+        .lines()
+        .map(|l| l.trim().trim_start_matches('#').trim_start().replace("**", ""))
+        .take_while(|l| !l.to_ascii_lowercase().starts_with("how to update"))
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
 /// Update dialog. `found`: an update the startup check already found; None runs a check first
 /// (Help > Check for Updates).
 #[component]
@@ -97,6 +108,11 @@ pub fn UpdateModal(found: Option<UpdateInfo>, on_close: EventHandler<()>) -> Ele
     let current = updater::CURRENT_VERSION;
     let unsaved = crate::state::has_unsaved_changes();
 
+    let notes = match &*phase.read() {
+        Phase::Available(info) => note_lines(&info.notes),
+        _ => Vec::new(),
+    };
+
     let body = match phase.read().clone() {
         Phase::Checking => rsx! {
             h2 { class: "text-sm font-semibold text-zinc-100", "Checking for updates" }
@@ -115,11 +131,20 @@ pub fn UpdateModal(found: Option<UpdateInfo>, on_close: EventHandler<()>) -> Ele
                     "You have version {current}. Download the new version and install it over this one."
                 }
             }
-            if !info.notes.is_empty() {
+            if !notes.is_empty() {
+                p { class: "text-[12px] font-semibold text-zinc-200 mt-4", "What's new" }
                 div {
-                    class: "mt-3 max-h-48 overflow-y-auto border border-zinc-800 rounded-md px-3 py-2 text-[12px] leading-relaxed text-zinc-300 select-text",
-                    style: "white-space: pre-wrap;",
-                    "{info.notes}"
+                    class: "mt-2 max-h-64 overflow-y-auto bg-[#101115] border border-zinc-800 rounded-md px-4 py-3 space-y-1.5 text-[12px] leading-relaxed text-zinc-300 select-text",
+                    for line in notes.iter() {
+                        if let Some(item) = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")) {
+                            div { class: "flex gap-2",
+                                span { class: "text-teal-400 shrink-0", "\u{2022}" }
+                                span { class: "min-w-0", "{item}" }
+                            }
+                        } else {
+                            p { "{line}" }
+                        }
+                    }
                 }
             }
             if unsaved && updater::CAN_INSTALL {
