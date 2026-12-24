@@ -1019,6 +1019,42 @@ pub struct SmartExportPlan {
     pub video_lead_in: f64,
 }
 
+/// A typed time has 3 decimals (3.333), the frame is at 3.33333. Without correcting that, a cut
+/// can start or end one frame off. Times that are not next to a frame stay as they are.
+fn snap_to_frame(time: f64, metadata: &VideoMetadata) -> f64 {
+    if metadata.is_vfr || metadata.fps <= 0.0 {
+        return time;
+    }
+    let frame_time = (time * metadata.fps).round() / metadata.fps;
+    if (time - frame_time).abs() <= 0.0011 { frame_time } else { time }
+}
+
+/// How far the video's frames are from the 0, 1/fps, 2/fps... grid, 0 when they are on it.
+/// In many MKV files the video starts a little (often 0.02 s) after the sound.
+fn frame_grid_offset(source_file: &str, metadata: &VideoMetadata) -> f64 {
+    if metadata.is_vfr || metadata.fps <= 0.0 {
+        return 0.0;
+    }
+    let ffprobe_bin = crate::media::probe::get_ffprobe_path();
+    let mut cmd = Command::new(&ffprobe_bin);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let video_start = cmd
+        .args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=start_time", "-of", "csv=p=0", source_file])
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8_lossy(&o.stdout).lines().next()?.trim().parse::<f64>().ok())
+        .filter(|v| v.is_finite());
+    let Some(video_start) = video_start else { return 0.0 };
+    let frame = 1.0 / metadata.fps;
+    let offset = (video_start - file_start_time(source_file)).rem_euclid(frame);
+    // Next to the grid is on the grid.
+    if offset < 0.002 || frame - offset < 0.002 { 0.0 } else { offset }
+}
+
 /// The file's start time in seconds (ffprobe `format=start_time`), 0 when unknown.
 fn file_start_time(source_file: &str) -> f64 {
     let ffprobe_bin = crate::media::probe::get_ffprobe_path();
@@ -1381,11 +1417,17 @@ pub fn plan_smart_export(
         (first_kf.pts_time - seek_base - 0.05).max(0.0)
     };
 
+    // MKV has no decode time for its first packets, and ffprobe and ffmpeg fill it in with a
+    // rounding difference of a millisecond or so. An exact comparison then dropped the first
+    // keyframe, and with it every frame up to the next one. Half a frame of room is safe: the
+    // packet before the keyframe is a whole frame earlier.
+    let first_dts_limit = first_kf.dts - avg_dur / 2;
+
     let (mid_bsf, mid_to, mid_dur) = if let Some(lkf_idx) = lkf_idx_opt {
         let last_kf = &packets[lkf_idx];
         let bsf = format!(
             "noise=drop='lt(dts,{})+lt(pts,{})+gte(dts,{})',setts=pts='PTS-{}':dts='if(eq(N,0),{},DTS-{}+{})'",
-            first_kf.dts,
+            first_dts_limit,
             first_kf.pts,
             last_kf.dts,
             first_kf.pts,
@@ -1402,7 +1444,7 @@ pub fn plan_smart_export(
     } else {
         let bsf = format!(
             "noise=drop='lt(dts,{})+lt(pts,{})',setts=pts='PTS-{}':dts='if(eq(N,0),{},DTS-{}+{})'",
-            first_kf.dts,
+            first_dts_limit,
             first_kf.pts,
             first_kf.pts,
             dts_target_0,
@@ -3086,6 +3128,17 @@ where
     use crate::components::export_panel::resolve_filename_pattern;
     use std::path::Path;
 
+    let segments: Vec<crate::state::Segment> = segments
+        .iter()
+        .map(|s| {
+            let mut s = s.clone();
+            s.start = snap_to_frame(s.start, metadata);
+            s.end = snap_to_frame(s.end, metadata);
+            s
+        })
+        .collect();
+    let segments = segments.as_slice();
+
     let mut settings = settings.clone();
     if settings.aspect_ratio_crop == "black-borders" {
         let detected = detect_black_border_crop(source_file, metadata.width, metadata.height, metadata.duration);
@@ -3399,6 +3452,10 @@ where
         // Smart on a codec it can't handle (e.g. DivX in AVI, VC-1) exports as Full re-encode.
         let smart_unsupported = settings.mode == "smart" && !smart_export_supported(metadata);
         if settings.mode == "accurate" || has_flip || has_crop || has_color_grade || rotate_needs_reencode || smart_unsupported {
+            // Start on the video's real frame. Otherwise the picture is moved by up to a frame and
+            // the last one is lost. A millisecond of room for files that round their times.
+            let offset = frame_grid_offset(source_file, metadata);
+            let start = if offset > 0.0 { start + offset - 0.0015 } else { start };
             let raw_anchor = get_smart_decode_anchor(source_file, start, metadata);
             let anchor = if raw_anchor <= 0.05 {
                 0.0
@@ -3443,7 +3500,8 @@ where
                 "-ss".to_string(),
                 format!("{:.6}", fine_offset),
                 "-t".to_string(),
-                format!("{:.6}", seg_duration),
+                // ffmpeg counts from the first frame it keeps, so the room added above comes off.
+                format!("{:.6}", if offset > 0.0 { seg_duration - 0.002 } else { seg_duration }),
                 "-c:v".to_string(),
                 effective_encoder.clone(),
             ]);
@@ -4534,6 +4592,56 @@ mod tests {
         assert!(interior.iter().any(|&k| (k - 6.0).abs() < 0.05), "Should contain 6.0s keyframe");
         assert!(!are_smart_boundaries_safe(&test_video_str, 1.5, 7.2, &meta));
         assert!(are_smart_boundaries_safe(&test_video_str, 2.0, 6.0, &meta));
+    }
+
+    /// MKV files used to lose everything up to the second keyframe when a Smart cut started at
+    /// the beginning of the video.
+    #[test]
+    fn test_smart_keeps_the_start_of_mkv() {
+        let source = std::env::temp_dir().join(format!("hybridcut_mkv_start_{}.mkv", std::process::id()));
+        let made = Command::new(get_ffmpeg_path())
+            .args(["-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30000/1001:d=6"])
+            .args(["-c:v", "libx264", "-preset", "fast", "-g", "48", "-sc_threshold", "0", "-pix_fmt", "yuv420p"])
+            .arg(&source)
+            .status();
+        if !made.map(|s| s.success()).unwrap_or(false) {
+            return; // ffmpeg is not available
+        }
+        let fps = 30000.0 / 1001.0;
+        let mut meta = VideoMetadata::default();
+        meta.fps = fps;
+        meta.duration = 6.0;
+        meta.video_codec = "h264".to_string();
+        let plan = plan_smart_export(&source.to_string_lossy(), 0.0, 101.0 / fps, &meta);
+        let mid = plan.mid.expect("the start is copied");
+        let copied = source.with_extension("copied.mkv");
+        let _ = Command::new(get_ffmpeg_path())
+            .args(["-y", "-v", "error", "-copyts", "-i"])
+            .arg(&source)
+            .args(["-an", "-c:v", "copy", "-bsf:v", &mid.bsf_arg])
+            .arg(&copied)
+            .status();
+        let counted = Command::new(crate::media::probe::get_ffprobe_path())
+            .args(["-v", "error", "-count_frames", "-select_streams", "v:0"])
+            .args(["-show_entries", "stream=nb_read_frames", "-of", "csv=p=0"])
+            .arg(&copied)
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_file(&source);
+        let _ = std::fs::remove_file(&copied);
+        let frames: u32 = String::from_utf8_lossy(&counted.stdout).trim().parse().unwrap_or(0);
+        assert!(frames >= 90, "only {} frames were copied", frames);
+    }
+
+    #[test]
+    fn test_typed_times_snap_to_the_frame() {
+        let mut meta = VideoMetadata::default();
+        meta.fps = 30.0;
+        assert_eq!(snap_to_frame(3.333, &meta), 100.0 / 30.0);
+        assert_eq!(snap_to_frame(3.667, &meta), 110.0 / 30.0);
+        assert_eq!(snap_to_frame(3.35, &meta), 3.35); // between two frames
+        meta.is_vfr = true;
+        assert_eq!(snap_to_frame(3.333, &meta), 3.333);
     }
 
     #[test]
