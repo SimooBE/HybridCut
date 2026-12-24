@@ -2430,7 +2430,9 @@ pub fn ExportModal(
                         for preset in presets.read().iter() {
                             {
                                 let p = preset.clone();
-                                let p_settings = p.settings.clone();
+                                // Only the format and encoding: the video's own settings (color, crop,
+                                // tracks, folder, name) stay as they are.
+                                let p_settings = crate::components::quick_export::apply_preset_encoding(&settings, &p.settings);
                                 let p_id_star = p.id.clone();
                                 let p_id_del = p.id.clone();
                                 let is_def = p.is_default;
