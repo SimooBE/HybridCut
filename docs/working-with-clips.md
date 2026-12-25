@@ -53,17 +53,17 @@ Choose **Clips > Create Clips** and pick a way to divide the video:
 
 | Tab | Example |
 | :--- | :--- |
-| **Fixed Duration** | A new clip every 60 seconds |
-| **Byte-Sized** | Pieces that fit a file size limit, for chat apps or email |
+| **Duration** | A new clip every 60 seconds |
+| **File Size** | Pieces that fit a file size limit, for chat apps or email |
 | **Number of Clips** | 4 clips of equal length |
-| **Random Clips** | 10 short clips from anywhere in the video |
+| **Random** | 10 short clips from anywhere in the video |
 
 The first three can divide the entire video or only the active clip.
 
 > [!IMPORTANT]
 > Dividing the entire video, or making random clips, replaces the clips you already have. Press <kbd>Ctrl</kbd> + <kbd>Z</kbd> to get them back.
 
-Byte-Sized estimates the length from the average size of your video, so a busy scene can end up a little over the limit.
+File Size estimates the length from the average size of your video, so a busy scene can end up a little over the limit.
 
 ## Keep what I left out
 

@@ -19,7 +19,7 @@ pub fn Toggle(on: bool, on_change: EventHandler<bool>) -> Element {
 
 /// Small segmented choice (2-3 options).
 #[component]
-fn Choice(options: Vec<(String, String)>, value: String, on_change: EventHandler<String>) -> Element {
+pub fn Choice(options: Vec<(String, String)>, value: String, on_change: EventHandler<String>) -> Element {
     rsx! {
         div { class: "inline-flex shrink-0 rounded-md border border-zinc-700 p-0.5",
             for (val, label) in options.into_iter() {
