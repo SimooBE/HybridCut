@@ -1108,7 +1108,11 @@ pub fn Header(
             }
 
             if let Some(ref meta) = metadata {
-                span { class: "text-xs text-zinc-400 truncate max-w-md", title: "{meta.file_name}", "{meta.file_name}" }
+                div { class: "flex items-center gap-2.5 min-w-0 max-w-md", title: "{meta.file_name}",
+                    span { class: "w-1 h-1 rounded-full bg-teal-500 shrink-0" }
+                    span { class: "text-[13px] font-medium text-zinc-300 truncate", "{meta.file_name}" }
+                    span { class: "w-1 h-1 rounded-full bg-teal-500 shrink-0" }
+                }
             }
 
             // Right: queue, command history, theme, settings (icon buttons).
