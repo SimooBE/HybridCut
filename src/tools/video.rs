@@ -1830,6 +1830,31 @@ fn remux_merge_files(files: &[String], fmt: &str, on_progress: &dyn Fn(f64)) -> 
     }
 }
 
+/// Remuxes every file on its own; one that fails does not stop the others. Returns the saved files
+/// and the errors. `on_progress` gets percent of the whole job and which file it is on (from 1).
+fn remux_each_file(files: &[String], fmt: &str, on_progress: &dyn Fn(f64, usize)) -> (Vec<String>, Vec<RemuxError>) {
+    // A file whose length is unknown still counts a little, so the bar can't divide by zero.
+    let lengths: Vec<f64> = files
+        .iter()
+        .map(|f| crate::media::probe::probe_video(f).map(|p| p.duration).unwrap_or(0.0).max(1.0))
+        .collect();
+    let total: f64 = lengths.iter().sum();
+    let mut saved = Vec::new();
+    let mut errors = Vec::new();
+    for (i, f) in files.iter().enumerate() {
+        let done: f64 = lengths[..i].iter().sum();
+        on_progress(done / total * 100.0, i + 1);
+        match remux_merge_files(std::slice::from_ref(f), fmt, &|p| on_progress((done + lengths[i] * p / 100.0) / total * 100.0, i + 1)) {
+            Ok(out) => saved.push(out),
+            Err(mut e) => {
+                e.title = format!("{}: {}", Path::new(f).file_name().and_then(|n| n.to_str()).unwrap_or(f), e.title);
+                errors.push(e);
+            }
+        }
+    }
+    (saved, errors)
+}
+
 #[component]
 pub fn RemuxMergeModal(
     video_path: String,
@@ -1843,11 +1868,14 @@ pub fn RemuxMergeModal(
         }
     });
     let mut out_format = use_signal(|| "mp4".to_string());
-    let mut is_merging = use_signal(|| false);
-    let mut saved_path = use_signal(|| None::<String>);
-    let mut success_label = use_signal(|| "Saved as");
+    // Only asked with 2 or more videos: one video can only be remuxed.
+    let mut merge = use_signal(|| false);
+    let mut is_working = use_signal(|| false);
+    let mut work_label = use_signal(|| "Remuxing".to_string());
+    let mut saved_paths = use_signal(Vec::<String>::new);
+    let mut success_label = use_signal(String::new);
     let mut progress = use_signal(|| 0.0f64);
-    let mut error_msg = use_signal(|| None::<RemuxError>);
+    let mut errors = use_signal(Vec::<RemuxError>::new);
 
     let add_files = move |_| {
         spawn(async move {
@@ -1865,47 +1893,65 @@ pub fn RemuxMergeModal(
         });
     };
 
-    let start_merge = move |_| {
+    // With several videos the progress and the result can be below the edge of the window.
+    let show_result = || {
+        let _ = dioxus::document::eval(
+            "setTimeout(() => document.getElementById('hc-remux-result')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 100);",
+        );
+    };
+
+    let start = move |_| {
         let file_list = files.read().clone();
         let fmt = out_format.read().clone();
         if file_list.is_empty() {
             return;
         }
+        let count = file_list.len();
+        let join = count > 1 && *merge.read();
 
-        is_merging.set(true);
+        is_working.set(true);
+        work_label.set(if join { "Merging" } else { "Remuxing" }.to_string());
         progress.set(0.0);
-        saved_path.set(None);
-        error_msg.set(None);
+        saved_paths.set(Vec::new());
+        errors.set(Vec::new());
+        show_result();
 
-        let single = file_list.len() == 1;
         spawn(async move {
-            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<f64>();
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(f64, usize)>();
             let job = tokio::task::spawn_blocking(move || {
-                remux_merge_files(&file_list, &fmt, &|p| {
-                    let _ = tx.send(p);
-                })
+                let send = |p: f64, file: usize| {
+                    let _ = tx.send((p, file));
+                };
+                if count > 1 && !join {
+                    return remux_each_file(&file_list, &fmt, &send);
+                }
+                match remux_merge_files(&file_list, &fmt, &|p| send(p, 1)) {
+                    Ok(out) => (vec![out], Vec::new()),
+                    Err(e) => (Vec::new(), vec![e]),
+                }
             });
             // Ends when the job is done and drops its sender.
-            while let Some(p) = rx.recv().await {
+            while let Some((p, file)) = rx.recv().await {
                 progress.set(p);
-            }
-            let result = job.await.unwrap_or_else(|e| Err(e.to_string().into()));
-            match result {
-                Ok(out) => {
-                    success_label.set(if single { "Saved as" } else { "Merged into" });
-                    saved_path.set(Some(out));
+                if count > 1 && !join {
+                    work_label.set(format!("Remuxing {} of {}", file, count));
                 }
-                Err(e) => error_msg.set(Some(e)),
             }
-            is_merging.set(false);
+            let (saved, failed) = job.await.unwrap_or_else(|e| (Vec::new(), vec![e.to_string().into()]));
+            success_label.set(match saved.len() {
+                1 if join => "Merged into".to_string(),
+                n if n == count => if n == 1 { "Saved as".to_string() } else { format!("Saved {} videos", n) },
+                n => format!("Saved {} of {} videos", n, count),
+            });
+            saved_paths.set(saved);
+            errors.set(failed);
+            is_working.set(false);
+            show_result();
         });
     };
     let single = files.read().len() <= 1;
-    let progress_label = match (*progress.read() >= 99.0, single) {
-        (true, _) => "Finishing",
-        (false, true) => "Remuxing",
-        (false, false) => "Merging",
-    };
+    let joining = !single && *merge.read();
+    let progress_label = if *progress.read() >= 99.0 { "Finishing".to_string() } else { work_label.read().clone() };
     rsx! {
         ToolModalShell {
             title: "Remux & Merge".to_string(),
@@ -1922,7 +1968,7 @@ pub fn RemuxMergeModal(
                             "+ Add Files"
                         }
                     }
-                    div { class: "max-h-64 overflow-y-auto divide-y divide-zinc-800/80 border border-zinc-800 rounded-lg px-3 bg-[#101115]",
+                    div { class: "max-h-48 overflow-y-auto divide-y divide-zinc-800/80 border border-zinc-800 rounded-lg px-3 bg-[#101115]",
                         for (idx, f) in files.read().iter().enumerate() {
                             div { key: "{idx}", class: "flex items-center justify-between gap-2 py-2.5 text-sm text-zinc-200",
                                 span { class: "truncate min-w-0 flex-1", title: "{f}",
@@ -1968,47 +2014,75 @@ pub fn RemuxMergeModal(
                     }
                 }
 
+                if !single {
+                    div { class: "space-y-2",
+                        label { class: "text-sm font-semibold text-zinc-100", "Mode" }
+                        div { class: "grid grid-cols-2 gap-2",
+                            for (join, name) in [(false, "Remux each video"), (true, "Merge into one video")] {
+                                button {
+                                    r#type: "button",
+                                    onclick: move |_| {
+                                        merge.set(join);
+                                        errors.set(Vec::new());
+                                    },
+                                    class: if *merge.read() == join {
+                                        "px-2.5 py-2 rounded-md border border-zinc-600 bg-zinc-800 text-zinc-100 text-sm font-semibold cursor-pointer"
+                                    } else {
+                                        "px-2.5 py-2 rounded-md border border-zinc-800 text-zinc-400 bg-[#101115] text-sm cursor-pointer"
+                                    },
+                                    "{name}"
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Same height for the hint, the progress and the result, so the window does not jump.
-                div { style: "min-height: 80px;",
-                    if *is_merging.read() {
+                div { id: "hc-remux-result", class: "space-y-2", style: "min-height: 80px;",
+                    if *is_working.read() {
                         ToolProgressBar {
                             progress: *progress.read(),
                             label: "{progress_label}",
                             detail: None,
                         }
-                    } else if let Some(saved) = saved_path.read().clone() {
-                        div { class: "flex items-center justify-between gap-3 p-4 bg-[#101115] border border-zinc-800 rounded-lg",
-                            div { class: "min-w-0",
-                                p { class: "text-xs font-semibold text-emerald-400", "{success_label}" }
-                                p { class: "text-sm text-zinc-200 truncate mt-0.5", title: "{saved}",
-                                    {Path::new(&saved).file_name().and_then(|n| n.to_str()).unwrap_or(&saved).to_string()}
+                    } else if !saved_paths.read().is_empty() || !errors.read().is_empty() {
+                        if let Some(saved) = saved_paths.read().first().cloned() {
+                            div { class: "flex items-center justify-between gap-3 p-4 bg-[#101115] border border-zinc-800 rounded-lg",
+                                div { class: "min-w-0",
+                                    p { class: "text-xs font-semibold text-emerald-400", "{success_label}" }
+                                    p { class: "text-sm text-zinc-200 truncate mt-0.5", title: saved_paths.read().join("\n"),
+                                        {saved_paths.read().iter().map(|s| Path::new(s).file_name().and_then(|n| n.to_str()).unwrap_or(s).to_string()).collect::<Vec<_>>().join(", ")}
+                                    }
                                 }
-                            }
-                            button {
-                                r#type: "button",
-                                onclick: move |_| crate::state::show_item_in_folder(&saved),
-                                class: "px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded-lg font-medium text-xs border border-zinc-700 cursor-pointer shrink-0",
-                                "Open Folder"
+                                button {
+                                    r#type: "button",
+                                    onclick: move |_| crate::state::show_item_in_folder(&saved),
+                                    class: "px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded-lg font-medium text-xs border border-zinc-700 cursor-pointer shrink-0",
+                                    "Open Folder"
+                                }
                             }
                         }
-                    } else if let Some(err) = error_msg.read().as_ref() {
-                        div { class: "space-y-3 select-text p-4 bg-[#101115] border border-zinc-800 rounded-lg",
-                            p { class: "text-sm font-semibold text-rose-300", "{err.title}" }
-                            if let Some(advice) = err.advice.as_ref() {
-                                div { class: "space-y-1",
-                                    p { class: "text-xs font-semibold text-zinc-400", "What to do" }
-                                    p { class: "text-xs leading-relaxed text-zinc-200", "{advice}" }
+                        for (i, err) in errors.read().iter().enumerate() {
+                            div { key: "{i}", class: "space-y-3 select-text p-4 bg-[#101115] border border-zinc-800 rounded-lg",
+                                p { class: "text-sm font-semibold text-rose-300 break-words", "{err.title}" }
+                                if let Some(advice) = err.advice.as_ref() {
+                                    div { class: "space-y-1",
+                                        p { class: "text-xs font-semibold text-zinc-400", "What to do" }
+                                        p { class: "text-xs leading-relaxed text-zinc-200", "{advice}" }
+                                    }
                                 }
-                            }
-                            if !err.output.is_empty() {
-                                div { class: "space-y-1",
-                                    p { class: "text-xs font-semibold text-zinc-400", "FFmpeg output" }
-                                    div { class: "max-h-48 overflow-y-auto border border-zinc-800 rounded-md p-3 font-mono text-[11px] leading-relaxed text-zinc-300 whitespace-pre-wrap break-words", "{err.output}" }
+                                if !err.output.is_empty() {
+                                    div { class: "space-y-1",
+                                        p { class: "text-xs font-semibold text-zinc-400", "FFmpeg output" }
+                                        div { class: "max-h-48 overflow-y-auto border border-zinc-800 rounded-md p-3 font-mono text-[11px] leading-relaxed text-zinc-300 whitespace-pre-wrap break-words", "{err.output}" }
+                                    }
                                 }
                             }
                         }
                     } else if single {
-                        p { class: "text-xs leading-relaxed text-zinc-500", "Saves a copy next to the original. Add more files to join them into one video." }
+                        p { class: "text-xs leading-relaxed text-zinc-500", "Saves a copy next to the original. Add more files to remux or join them." }
+                    } else if !joining {
+                        p { class: "text-xs leading-relaxed text-zinc-500", "Saves a copy of each video next to its original. The videos don't have to match." }
                     } else {
                         p { class: "text-xs leading-relaxed text-zinc-500", "Joins the files into one video, in this order. They must have the same codec, size and frame rate." }
                     }
@@ -2023,15 +2097,15 @@ pub fn RemuxMergeModal(
                 }
                 button {
                     r#type: "button",
-                    disabled: *is_merging.read() || files.read().is_empty(),
-                    onclick: start_merge,
+                    disabled: *is_working.read() || files.read().is_empty(),
+                    onclick: start,
                     class: "px-5 py-2 bg-[#e2ff22] hover:bg-[#a7cb12] text-black rounded-md text-sm font-bold transition cursor-pointer disabled:opacity-40",
-                    if *is_merging.read() {
-                        if single { "Remuxing..." } else { "Merging..." }
-                    } else if single {
-                        "Remux"
-                    } else {
+                    if *is_working.read() {
+                        if work_label.read().starts_with("Merging") { "Merging..." } else { "Remuxing..." }
+                    } else if joining {
                         "Merge"
+                    } else {
+                        "Remux"
                     }
                 }
             },
