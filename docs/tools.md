@@ -142,7 +142,10 @@ Short clips work best. If the file is too big, lower the width or the frame rate
 
 **One file:** changes the file type, for example MKV to MP4, without re-encoding.
 
-**Several files:** joins them into one video, in the order of the list. They need the same codec, size and frame rate. If they don't match, use **File > Append Video**, which can re-encode them.
+**Several files:** choose what to do under **Mode**:
+
+- **Remux each video** saves a separate copy of each one. They don't have to match.
+- **Merge into one video** joins them, in the order of the list. They need the same codec, size and frame rate. If they don't match, use **File > Append Video**, which can re-encode them.
 
 ### Track Multiplexer
 
