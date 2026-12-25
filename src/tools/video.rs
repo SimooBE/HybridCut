@@ -1536,20 +1536,108 @@ pub fn VideoRotateModal(
     }
 }
 
+/// Why a remux failed, for the user: what happened and what to do about it. `output` is what FFmpeg
+/// printed, only for errors HybridCut can't explain itself. Command History always has it.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct RemuxError {
+    title: String,
+    output: String,
+    advice: Option<String>,
+}
+
+impl From<String> for RemuxError {
+    fn from(title: String) -> Self {
+        RemuxError { title, ..Default::default() }
+    }
+}
+
+/// FFmpeg writes video and sound that TS can't hold as "private data" and reports success, but no
+/// player can use that file.
+fn is_unusable_ts(output: &str) -> bool {
+    output.contains("is muxed as a private data stream")
+}
+
+/// The codec that does not fit, from FFmpeg's message, and whether it is the video.
+fn codec_that_does_not_fit(output: &str) -> Option<(String, bool)> {
+    for line in output.lines() {
+        if let Some((_, rest)) = line.split_once("Could not find tag for codec ") {
+            let codec = rest.split_whitespace().next()?;
+            return Some((codec.to_string(), rest.contains("in stream #0")));
+        }
+        if is_unusable_ts(line) {
+            let codec = line.split_once("codec ")?.1.split(',').next()?.trim();
+            return Some((codec.to_string(), line.contains("Stream 0,")));
+        }
+    }
+    None
+}
+
+fn codec_label(codec: &str) -> String {
+    match codec {
+        "prores" => "ProRes".to_string(),
+        "dnxhd" => "DNxHD".to_string(),
+        "mjpeg" => "Motion JPEG".to_string(),
+        "cfhd" => "CineForm".to_string(),
+        "rawvideo" => "Uncompressed".to_string(),
+        "truehd" => "TrueHD".to_string(),
+        "vorbis" | "theora" | "opus" => codec[..1].to_uppercase() + &codec[1..],
+        c if c.starts_with("pcm_") => "PCM".to_string(),
+        c if c.starts_with("wma") => "WMA".to_string(),
+        c => c.to_uppercase(),
+    }
+}
+
+/// `works`: the containers this file does fit in.
+fn explain_remux_error(output: &str, fmt: &str, works: &[&str]) -> RemuxError {
+    let container = fmt.to_uppercase();
+    let codec = codec_that_does_not_fit(output);
+    let picture_subs = output.contains("text to text or bitmap to bitmap");
+    let title = match &codec {
+        Some((codec, video)) => format!(
+            "{} {} can't go into {} without re-encoding",
+            codec_label(codec),
+            if *video { "video" } else { "sound" },
+            container
+        ),
+        None if picture_subs => format!("The subtitles are pictures (DVD or Blu-ray), and {} can't hold those", container),
+        None => format!("FFmpeg couldn't save this video as {}", container),
+    };
+    let choose = match works {
+        [] => None,
+        _ => Some(format!(
+            "Choose {} as the container.",
+            works.iter().map(|w| format!(".{}", w)).collect::<Vec<_>>().join(" or ")
+        )),
+    };
+    let export = codec.as_ref().map(|(_, video)| {
+        if *video {
+            format!("{} the video in the Export window with Full re-encode.", if choose.is_some() { format!("If you need {}, export", container) } else { "Export".to_string() })
+        } else {
+            format!("{} the video in the Export window with Lossless: only the sound is converted.", if choose.is_some() { format!("If you need {}, export", container) } else { "Export".to_string() })
+        }
+    });
+    let advice: Vec<String> = choose.into_iter().chain(export).collect();
+    RemuxError {
+        title,
+        output: if codec.is_some() || picture_subs { String::new() } else { output.to_string() },
+        advice: if advice.is_empty() { None } else { Some(advice.join(" ")) },
+    }
+}
+
 /// Remux & Merge, without re-encoding. One file: re-saved into the chosen container
 /// ("name_remux.ext"). Several files: joined ("name_merged.ext"); they must match (codec, size,
 /// frame rate, tracks). Each file is first re-saved into the same container with the same time units (files can count
 /// time differently, and the concat step copies timestamps without converting them, which stretched
 /// audio), then the parts are joined with every track kept. Returns the output path.
-fn remux_merge_files(files: &[String], fmt: &str) -> Result<String, String> {
+fn remux_merge_files(files: &[String], fmt: &str) -> Result<String, RemuxError> {
     let first = files.first().ok_or_else(|| "No files to merge.".to_string())?;
     if files.len() > 1 {
         match crate::media::cutter::check_append(first, &files[1..]) {
             Ok(None) => {}
             Ok(Some(why)) => {
-                return Err(format!("These files can't be joined without re-encoding: {}. Use Append Video with re-encode instead.", why));
+                return Err(format!("These files can't be joined without re-encoding: {}. Use Append Video with re-encode instead.", why).into());
             }
-            Err(e) => return Err(e),
+            Err(e) => return Err(e.into()),
         }
     }
     let ffmpeg = crate::media::cutter::get_ffmpeg_path();
@@ -1567,12 +1655,13 @@ fn remux_merge_files(files: &[String], fmt: &str) -> Result<String, String> {
             cmd.creation_flags(0x08000000);
         }
         match cmd.args(args).output() {
-            Ok(o) if o.status.success() => {
-                crate::media::command_log::complete_command(&id, None);
-                Ok(())
-            }
             Ok(o) => {
-                let err = String::from_utf8_lossy(&o.stderr).trim().lines().last().unwrap_or("FFmpeg failed").to_string();
+                let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
+                if o.status.success() && !is_unusable_ts(&err) {
+                    crate::media::command_log::complete_command(&id, None);
+                    return Ok(());
+                }
+                let err = if err.is_empty() { "FFmpeg failed".to_string() } else { err };
                 crate::media::command_log::fail_command(&id, &err, None);
                 Err(err)
             }
@@ -1594,10 +1683,10 @@ fn remux_merge_files(files: &[String], fmt: &str) -> Result<String, String> {
         "mov" => "mov",
         _ => "mp4",
     };
-    // Re-saves one file into the chosen container with every track kept.
-    let remux_args = |f: &str, out: &str| -> Vec<String> {
+    // Re-saves one file into a container with every track kept. TS problems are only a warning.
+    let remux_args_for = |f: &str, out: &str, part_ext: &str| -> Vec<String> {
         let mut args: Vec<String> = vec![
-            "-y".into(), "-hide_banner".into(), "-loglevel".into(), "error".into(),
+            "-y".into(), "-hide_banner".into(), "-loglevel".into(), if part_ext == "ts" { "warning" } else { "error" }.into(),
             "-i".into(), f.to_string(),
             "-map".into(), "0:V".into(),
             "-map".into(), "0:a?".into(),
@@ -1612,6 +1701,30 @@ fn remux_merge_files(files: &[String], fmt: &str) -> Result<String, String> {
         args.push(out.to_string());
         args
     };
+    let remux_args = |f: &str, out: &str| remux_args_for(f, out, part_ext);
+    // After an error: try half a second in the other containers, so only one that works is suggested.
+    let explain = |f: &str, output: String| -> RemuxError {
+        let works: Vec<&str> = ["mp4", "mov", "mkv"]
+            .into_iter()
+            .filter(|ext| *ext != fmt)
+            .filter(|ext| {
+                let test = tmp.join(format!("hybridcut_try_{}_{}.{}", std::process::id(), stamp, ext));
+                let test_str = test.to_string_lossy().to_string();
+                let mut args = remux_args_for(f, &test_str, ext);
+                args.splice(args.len() - 1.., ["-t".to_string(), "0.5".to_string(), test_str]);
+                let mut cmd = std::process::Command::new(&ffmpeg);
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    cmd.creation_flags(0x08000000);
+                }
+                let ok = cmd.args(&args).output().map(|o| o.status.success()).unwrap_or(false);
+                let _ = std::fs::remove_file(&test);
+                ok
+            })
+            .collect();
+        explain_remux_error(&output, fmt, &works)
+    };
 
     let first_p = Path::new(first);
     let dir = first_p.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|| ".".to_string());
@@ -1622,7 +1735,14 @@ fn remux_merge_files(files: &[String], fmt: &str) -> Result<String, String> {
         let out = crate::media::cutter::free_output_path(&dir, &format!("{}_remux", stem), fmt);
         let out_str = out.to_string_lossy().to_string();
         let args = remux_args(first, &out_str);
-        return run("Remux", &args, Some(out_str.clone())).map(|_| out_str);
+        return match run("Remux", &args, Some(out_str.clone())) {
+            Ok(()) => Ok(out_str),
+            Err(e) => {
+                // FFmpeg leaves an empty or unusable file behind.
+                let _ = std::fs::remove_file(&out);
+                Err(explain(first, e))
+            }
+        };
     }
 
     let mut parts: Vec<std::path::PathBuf> = Vec::new();
@@ -1640,7 +1760,9 @@ fn remux_merge_files(files: &[String], fmt: &str) -> Result<String, String> {
         parts.push(part.clone());
         if let Err(e) = run("Remux & Merge (Prepare Part)", &args, None) {
             cleanup(&parts, None);
-            return Err(format!("{}: {}", std::path::Path::new(f).file_name().and_then(|n| n.to_str()).unwrap_or(f), e));
+            let mut error = explain(f, e);
+            error.title = format!("{}: {}", std::path::Path::new(f).file_name().and_then(|n| n.to_str()).unwrap_or(f), error.title);
+            return Err(error);
         }
     }
 
@@ -1652,7 +1774,7 @@ fn remux_merge_files(files: &[String], fmt: &str) -> Result<String, String> {
     }
     if let Err(e) = std::fs::write(&list, content) {
         cleanup(&parts, None);
-        return Err(e.to_string());
+        return Err(e.to_string().into());
     }
 
     let out = crate::media::cutter::free_output_path(&dir, &format!("{}_merged", stem), fmt);
@@ -1667,7 +1789,13 @@ fn remux_merge_files(files: &[String], fmt: &str) -> Result<String, String> {
     ];
     let res = run(&format!("Remux & Merge ({} files)", files.len()), &args, Some(out_str.clone()));
     cleanup(&parts, Some(&list));
-    res.map(|_| out_str)
+    match res {
+        Ok(()) => Ok(out_str),
+        Err(e) => {
+            let _ = std::fs::remove_file(&out);
+            Err(explain_remux_error(&e, fmt, &[]))
+        }
+    }
 }
 
 #[component]
@@ -1685,7 +1813,7 @@ pub fn RemuxMergeModal(
     let mut out_format = use_signal(|| "mp4".to_string());
     let mut is_merging = use_signal(|| false);
     let mut success_msg = use_signal(|| None::<String>);
-    let mut error_msg = use_signal(|| None::<String>);
+    let mut error_msg = use_signal(|| None::<RemuxError>);
 
     let add_files = move |_| {
         spawn(async move {
@@ -1718,7 +1846,7 @@ pub fn RemuxMergeModal(
         spawn(async move {
             let result = tokio::task::spawn_blocking(move || remux_merge_files(&file_list, &fmt))
                 .await
-                .unwrap_or_else(|e| Err(e.to_string()));
+                .unwrap_or_else(|e| Err(e.to_string().into()));
             match result {
                 Ok(out) => success_msg.set(Some(format!("{} {}", if single { "Saved as" } else { "Merged into" }, out))),
                 Err(e) => error_msg.set(Some(e)),
@@ -1797,7 +1925,21 @@ pub fn RemuxMergeModal(
                     if let Some(msg) = success_msg.read().as_ref() {
                         div { class: "text-emerald-400 font-semibold text-sm", "{msg}" }
                     } else if let Some(err) = error_msg.read().as_ref() {
-                        div { class: "text-rose-300 text-sm", "{err}" }
+                        div { class: "w-full text-left space-y-4 select-text",
+                            p { class: "text-sm font-semibold text-rose-300", "{err.title}" }
+                            if let Some(advice) = err.advice.as_ref() {
+                                div { class: "space-y-1",
+                                    p { class: "text-xs font-semibold text-zinc-400", "What to do" }
+                                    p { class: "text-xs leading-relaxed text-zinc-200", "{advice}" }
+                                }
+                            }
+                            if !err.output.is_empty() {
+                                div { class: "space-y-1",
+                                    p { class: "text-xs font-semibold text-zinc-400", "FFmpeg output" }
+                                    div { class: "max-h-48 overflow-y-auto bg-[#101115] border border-zinc-800 rounded-md p-3 font-mono text-[11px] leading-relaxed text-zinc-300 whitespace-pre-wrap break-words", "{err.output}" }
+                                }
+                            }
+                        }
                     } else {
                         if single {
                             p { class: "text-sm text-zinc-300", "Saves the video in the chosen container" }
@@ -4439,5 +4581,35 @@ mod tests {
         assert_eq!(count, 2);
         assert!(meta.contains("title=Part 1"));
         assert!(meta.contains("title=Part 2"));
+    }
+}
+
+#[cfg(test)]
+mod remux_tests {
+    use super::*;
+
+    #[test]
+    fn test_remux_error_says_what_to_do() {
+        let output = "[mp4 @ 0x1] Could not find tag for codec prores in stream #0, codec not currently supported in container\nError opening output files: Invalid argument";
+        let e = explain_remux_error(output, "mp4", &["mov", "mkv"]);
+        assert_eq!(e.title, "ProRes video can't go into MP4 without re-encoding");
+        assert_eq!(e.advice.unwrap(), "Choose .mov or .mkv as the container. If you need MP4, export the video in the Export window with Full re-encode.");
+        assert_eq!(e.output, ""); // explained, so no FFmpeg text
+
+        let e = explain_remux_error("Could not find tag for codec wmav2 in stream #1, codec not", "mp4", &["mkv"]);
+        assert_eq!(e.title, "WMA sound can't go into MP4 without re-encoding");
+        assert!(e.advice.unwrap().contains("only the sound is converted"));
+
+        let e = explain_remux_error("No space left on device", "mp4", &[]);
+        assert_eq!(e.title, "FFmpeg couldn't save this video as MP4");
+        assert_eq!(e.advice, None);
+        assert_eq!(e.output, "No space left on device");
+    }
+
+    #[test]
+    fn test_remux_catches_unusable_ts() {
+        let output = "[mpegts @ 0x1] Stream 0, codec prores, is muxed as a private data stream and may not be recognized upon reading.";
+        assert!(is_unusable_ts(output));
+        assert_eq!(codec_that_does_not_fit(output), Some(("prores".to_string(), true)));
     }
 }
