@@ -1,6 +1,6 @@
 [package]
 name = "hybridcut"
-version = "0.0.3"
+version = "0.0.4"
 edition = "2021"
 authors = ["HybridCut Team"]
 description = "Fast, Frame-Accurate & Lossless Video Cutting Desktop Tool"
