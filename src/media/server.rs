@@ -26,7 +26,7 @@ const CORS_HEADERS: &str = concat!(
 /// after the keyframe, so ffmpeg could only start at the next keyframe (up to a GOP late).
 /// For those files, seek this many seconds early and let ffmpeg decode up to the exact time
 /// (input -ss `time - pre_roll`, then output -ss `pre_roll`). 0 for other files.
-fn seek_pre_roll(file_path: &str, time_sec: f64) -> f64 {
+pub(super) fn seek_pre_roll(file_path: &str, time_sec: f64) -> f64 {
     let timestamp_seek = std::path::Path::new(file_path)
         .extension()
         .and_then(|e| e.to_str())
@@ -36,7 +36,7 @@ fn seek_pre_roll(file_path: &str, time_sec: f64) -> f64 {
                 .any(|x| e.eq_ignore_ascii_case(x))
         })
         .unwrap_or(false);
-    if timestamp_seek && time_sec > 0.05 {
+    if timestamp_seek && time_sec > 0.0 {
         time_sec.min(2.5)
     } else {
         0.0
@@ -524,82 +524,21 @@ fn extract_exact_frame(file_path: &str, time_sec: f64) -> std::io::Result<std::p
 
     // Match `<video>`'s +1ms seek nudge so boundary timestamps select the exact same frame.
     let target = safe_time + 0.001;
-    let pre_roll = seek_pre_roll(file_path, target);
-    let reverse_vf = format!("{},reverse", still_vf);
-
-    let windowed = if pre_roll == 0.0 {
-        let lookback = 0.15_f64.min(target);
-        let win_start = (target - lookback).max(0.0);
-        let win_dur = (target - win_start).max(0.001);
-        let win_start_arg = format!("{:.6}", win_start);
-        let win_dur_arg = format!("{:.6}", win_dur);
-
-        let mut cmd = make_cmd();
-        cmd.args([
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-probesize",
-            "5000000",
-            "-analyzeduration",
-            "2000000",
-            "-ss",
-            &win_start_arg,
-            "-t",
-            &win_dur_arg,
-            "-i",
-            file_path,
-            "-map",
-            "0:v:0?",
-            "-frames:v",
-            "1",
-            "-vf",
-            &reverse_vf,
-            "-f",
-            "image2",
-            "-update",
-            "1",
-        ])
+    let lookback = seek_pre_roll(file_path, target).max(0.15);
+    // Not -t: that counts from the first frame found, which can add the frame after this one.
+    let window_vf = format!(
+        "{},{},reverse",
+        super::frame_time::trim_from(file_path, (target - 0.15).max(0.0), Some(target)),
+        still_vf
+    );
+    let mut cmd = make_cmd();
+    cmd.args(["-hide_banner", "-loglevel", "error", "-probesize", "5000000", "-analyzeduration", "2000000"])
+        .args(super::frame_time::input_seek(target - lookback))
+        .args(["-copyts", "-i", file_path, "-map", "0:v:0?", "-frames:v", "1", "-vf", &window_vf])
+        .args(["-f", "image2", "-update", "1"])
         .args(still_codec(file_path, "2"))
         .arg("pipe:1");
-        cmd.output()
-    } else {
-        let seek_in = (target - pre_roll).max(0.0);
-        let trim_start = (pre_roll - 0.15).max(0.0);
-        let seek_in_arg = format!("{:.6}", seek_in);
-        let trim_vf = format!(
-            "trim=start={:.6}:end={:.6},setpts=PTS-STARTPTS,{},reverse",
-            trim_start, pre_roll, still_vf
-        );
-
-        let mut cmd = make_cmd();
-        cmd.args([
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-probesize",
-            "5000000",
-            "-analyzeduration",
-            "2000000",
-            "-ss",
-            &seek_in_arg,
-            "-i",
-            file_path,
-            "-map",
-            "0:v:0?",
-            "-frames:v",
-            "1",
-            "-vf",
-            &trim_vf,
-            "-f",
-            "image2",
-            "-update",
-            "1",
-        ])
-        .args(still_codec(file_path, "2"))
-        .arg("pipe:1");
-        cmd.output()
-    };
+    let windowed = cmd.output();
 
     if let Ok(ref out) = windowed {
         if out.status.success() && !out.stdout.is_empty() {
@@ -607,9 +546,10 @@ fn extract_exact_frame(file_path: &str, time_sec: f64) -> std::io::Result<std::p
         }
     }
 
-    // Fallback for ultra-low-FPS videos (< ~6 fps) where no frame falls inside the 150ms window.
-    let seek_in = format!("{:.3}", (safe_time - pre_roll).max(0.0));
-    let pre_roll_arg = format!("{:.3}", pre_roll);
+    // No frame starts in the 150 ms before this time (low frame rate, or a picture that did not
+    // change for a while): look up when the frame on screen started.
+    let (seek, seek_vf) = super::frame_time::seek_to_shown_frame(file_path, safe_time);
+    let still_vf = format!("{seek_vf}{still_vf}");
     let mut cmd = make_cmd();
     cmd.args([
         "-hide_banner",
@@ -619,15 +559,11 @@ fn extract_exact_frame(file_path: &str, time_sec: f64) -> std::io::Result<std::p
         "5000000",
         "-analyzeduration",
         "2000000",
-        "-ss",
-        &seek_in,
+    ])
+    .args(&seek)
+    .args([
         "-i",
         file_path,
-    ]);
-    if pre_roll > 0.0 {
-        cmd.args(["-ss", pre_roll_arg.as_str()]);
-    }
-    cmd.args([
         "-map",
         "0:v:0?",
         "-frames:v",

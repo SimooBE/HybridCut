@@ -4,6 +4,7 @@ pub mod command_log;
 pub mod command_runner;
 pub mod cutter;
 pub mod downloader;
+pub mod frame_time;
 pub mod job_queue;
 pub mod media_gen;
 pub mod probe;

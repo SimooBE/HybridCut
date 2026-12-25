@@ -166,6 +166,8 @@ pub fn GifNumberStepper(
 #[component]
 pub fn GifMakerModal(
     video_path: String,
+    video_fps: f64,
+    video_duration: f64,
     active_segment: Option<Segment>,
     #[props(default)] default_export_dir: Option<String>,
     on_close: EventHandler<()>,
@@ -312,7 +314,15 @@ pub fn GifMakerModal(
                 scale_filter
             };
 
+            let (seek, trim) = {
+                let path = path.clone();
+                tokio::task::spawn_blocking(move || crate::media::frame_time::clip_input(&path, s_time, s_time + dur, video_fps, video_duration))
+                    .await
+                    .unwrap_or_else(|_| (vec!["-ss".to_string(), format!("{:.3}", s_time)], format!("trim=duration={:.3}", dur)))
+            };
+
             let mut chain: Vec<String> = Vec::new();
+            chain.push(trim);
             if !source_colors.rgb {
                 chain.extend(source_colors.tag_filter());
             }
@@ -333,13 +343,9 @@ pub fn GifMakerModal(
                 "-hide_banner".to_string(),
                 "-stats_period".to_string(),
                 "0.01".to_string(),
-                "-ss".to_string(),
-                format!("{:.3}", s_time),
-                "-t".to_string(),
-                format!("{:.3}", dur),
-                "-i".to_string(),
-                path.clone(),
             ];
+            args.extend(seek);
+            args.extend(["-i".to_string(), path.clone()]);
 
             if fmt == "gif" {
                 let mut dither_params = format!("dither={}", dith);

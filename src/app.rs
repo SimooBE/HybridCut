@@ -5478,6 +5478,8 @@ pub fn App() -> Element {
                 if let Some(meta) = metadata.read().as_ref() {
                     crate::tools::video::GifMakerModal {
                         video_path: meta.file_path.clone(),
+                        video_fps: meta.fps,
+                        video_duration: meta.duration,
                         active_segment: active_seg.clone(),
                         default_export_dir: Some(app_settings.read().default_export_dir.clone()),
                         on_close: move |_| active_modal.set(ModalType::None),

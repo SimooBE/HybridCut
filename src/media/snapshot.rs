@@ -68,10 +68,10 @@ pub fn capture_frame(options: FrameSnapshotOptions) -> Result<FrameSnapshotResul
 
     let ffmpeg_bin = crate::media::bin_resolver::resolve_binary("ffmpeg");
     let mut args = vec!["-y".to_string(), "-hide_banner".to_string()];
-    if options.time_sec >= 0.25 {
-        args.push("-ss".to_string());
-        args.push(format!("{:.3}", options.time_sec.max(0.0)));
-    }
+    // The frame on screen, not the next one.
+    let (seek, seek_vf) = crate::media::frame_time::seek_to_shown_frame(&options.video_path, options.time_sec);
+    frame_vf.insert_str(0, &seek_vf);
+    args.extend(seek);
     args.extend(vec![
         "-i".to_string(),
         options.video_path.clone(),

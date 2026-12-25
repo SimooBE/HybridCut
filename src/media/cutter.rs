@@ -1,3 +1,4 @@
+use crate::media::frame_time::{file_start_time, input_seek, seek_to_shown_frame, shown_frame_time};
 use crate::state::{EncoderInfo, VideoMetadata};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -121,16 +122,15 @@ pub fn capture_thumbnail_frame(video_path: &str, timestamp: f64) -> Result<(Stri
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x08000000);
     }
+    let (seek, seek_vf) = seek_to_shown_frame(video_path, timestamp);
     let res = cmd
+        .args(["-y", "-hide_banner"])
+        .args(&seek)
         .args([
-            "-y",
-            "-hide_banner",
-            "-ss",
-            &format!("{:.3}", timestamp),
             "-i",
             video_path,
             "-vf",
-            &format!("scale=iw:ih{}", crate::media::video_colors::video_colors(video_path).still_options()),
+            &format!("{seek_vf}scale=iw:ih{}", crate::media::video_colors::video_colors(video_path).still_options()),
             "-vframes",
             "1",
             "-q:v",
@@ -170,7 +170,7 @@ pub fn get_frame_at_time(video_path: &str, time_sec: f64) -> Option<String> {
         return None;
     }
     let ffmpeg_bin = get_ffmpeg_path();
-    let safe_time = time_sec.max(0.0);
+    let (seek, seek_vf) = seek_to_shown_frame(video_path, time_sec);
     let color = crate::media::video_colors::video_colors(video_path).still_options();
 
     let mut cmd = Command::new(&ffmpeg_bin);
@@ -180,12 +180,9 @@ pub fn get_frame_at_time(video_path: &str, time_sec: f64) -> Option<String> {
         cmd.creation_flags(0x08000000);
     }
     cmd.arg("-hide_banner").arg("-loglevel").arg("error");
-    if safe_time >= 0.1 {
-        cmd.arg("-ss").arg(format!("{:.3}", safe_time));
-    }
-    cmd.arg("-i").arg(video_path)
+    cmd.args(&seek).arg("-i").arg(video_path)
         .arg("-frames:v").arg("1")
-        .arg("-vf").arg(format!("scale=trunc(iw*sar/2)*2:ih{},setsar=1", color))
+        .arg("-vf").arg(format!("{seek_vf}scale=trunc(iw*sar/2)*2:ih{},setsar=1", color))
         .arg("-q:v").arg("2")
         .arg("-f").arg("image2")
         .arg("pipe:1");
@@ -206,12 +203,9 @@ pub fn get_frame_at_time(video_path: &str, time_sec: f64) -> Option<String> {
         cmd2.creation_flags(0x08000000);
     }
     cmd2.arg("-hide_banner").arg("-loglevel").arg("error");
-    if safe_time >= 0.1 {
-        cmd2.arg("-ss").arg(format!("{:.3}", safe_time));
-    }
-    cmd2.arg("-i").arg(video_path)
+    cmd2.args(&seek).arg("-i").arg(video_path)
         .arg("-frames:v").arg("1")
-        .arg("-vf").arg(format!("scale=iw:ih{}", color))
+        .arg("-vf").arg(format!("{seek_vf}scale=iw:ih{}", color))
         .arg("-q:v").arg("2")
         .arg("-f").arg("image2")
         .arg("pipe:1");
@@ -225,7 +219,7 @@ pub fn get_frame_at_time(video_path: &str, time_sec: f64) -> Option<String> {
         }
     }
 
-    if let Ok((temp_path, _, _, data_url)) = capture_thumbnail_frame(video_path, safe_time) {
+    if let Ok((temp_path, _, _, data_url)) = capture_thumbnail_frame(video_path, time_sec) {
         let _ = std::fs::remove_file(temp_path);
         return Some(data_url);
     }
@@ -453,7 +447,7 @@ fn lossless_video_bsf(metadata: &VideoMetadata, out_ext: &str, source_file: &str
 fn fast_copy_range(source_file: &str, start: f64, end: f64, metadata: &VideoMetadata) -> (f64, f64, f64) {
     let fallback = (start, (end - start).max(0.001), start);
     let ffprobe_bin = crate::media::probe::get_ffprobe_path();
-    let run_probe = |args: &[&str]| -> Option<String> {
+    let run_probe = |args: &[String]| -> Option<String> {
         let mut cmd = Command::new(&ffprobe_bin);
         #[cfg(windows)]
         {
@@ -469,7 +463,9 @@ fn fast_copy_range(source_file: &str, start: f64, end: f64, metadata: &VideoMeta
     // Video packets (pts, dts, keyframe) in decode order, inside [from, to] absolute seconds.
     let read_packets = |from: f64, to: f64| -> Option<(i32, Vec<(f64, f64, bool)>)> {
         let interval = format!("{:.6}%{:.6}", from.max(0.0), to);
-        let listing = run_probe(&[
+        let mut args = copy_input_fixes(source_file);
+        args.extend(
+            [
             "-v",
             "error",
             "-select_streams",
@@ -481,7 +477,10 @@ fn fast_copy_range(source_file: &str, start: f64, end: f64, metadata: &VideoMeta
             "-of",
             "compact",
             source_file,
-        ])?;
+            ]
+            .map(String::from),
+        );
+        let listing = run_probe(&args)?;
         let mut has_b_frames = 0;
         let mut packets = Vec::new();
         for line in listing.lines() {
@@ -512,24 +511,20 @@ fn fast_copy_range(source_file: &str, start: f64, end: f64, metadata: &VideoMeta
     };
 
     // ffprobe's read window is in absolute timestamps; ffmpeg's -ss is relative to this.
-    let file_start = run_probe(&["-v", "error", "-show_entries", "format=start_time", "-of", "csv=p=0", source_file])
-        .and_then(|s| s.trim().parse::<f64>().ok())
-        .filter(|v| v.is_finite())
-        .unwrap_or(0.0);
+    let file_start = file_start_time(source_file);
     let fps = if metadata.fps > 0.0 { metadata.fps } else { 30.0 };
     let start_abs = start + file_start;
     let end_abs = end + file_start;
 
-    let mut seek = start;
+    let mut seek = if start > 0.05 { start } else { 0.0 };
     let mut real_start = start;
     if start > 0.05 {
         if let Some((has_b_frames, packets)) = read_packets(start_abs - 30.0, start_abs + 2.0) {
             let mut keyframes: Vec<f64> = packets.iter().filter(|p| p.2).map(|p| p.0).collect();
             keyframes.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
             keyframes.dedup();
-            // The player shows the first frame at or after the In time, so a keyframe up to
-            // one frame later still counts.
-            if let Some(i) = keyframes.iter().rposition(|&k| k <= start_abs + 1.0 / fps - 0.002) {
+            // `start` is the time of the frame shown at In: a keyframe there still counts.
+            if let Some(i) = keyframes.iter().rposition(|&k| k <= start_abs + 0.002) {
                 let kf = keyframes[i];
                 let ext = std::path::Path::new(source_file)
                     .extension()
@@ -540,9 +535,15 @@ fn fast_copy_range(source_file: &str, start: f64, end: f64, metadata: &VideoMeta
                     ext.as_str(),
                     "ts" | "m2ts" | "mts" | "m2t" | "tp" | "trp" | "vob" | "mpg" | "mpeg"
                 );
-                let seek_abs = if timestamp_seek {
-                    // Land between the previous keyframe and this one: the copy starts here.
-                    let margin = if i > 0 { ((kf - keyframes[i - 1]) / 2.0).min(0.1) } else { 0.1 };
+                let seek_abs = if i == 0 && start_abs < 30.0 {
+                    // The first keyframe of the file: no seek. In many AVI files a seek skips it,
+                    // and the copy has no picture.
+                    file_start
+                } else if timestamp_seek {
+                    // Land between the previous keyframe and this one: the copy starts here. These
+                    // files are searched by decode time, which is a few frames before the display time.
+                    let delay = packets.iter().find(|p| p.0 == kf).map(|p| (p.0 - p.1).clamp(0.0, 0.5)).unwrap_or(0.0);
+                    let margin = delay + if i > 0 { ((kf - keyframes[i - 1]) / 2.0).min(0.1) } else { 0.1 };
                     let back_off = if has_b_frames > 0 { 3.0 / 23.0 } else { 0.0 };
                     kf - margin + back_off
                 } else {
@@ -1019,60 +1020,6 @@ pub struct SmartExportPlan {
     pub video_lead_in: f64,
 }
 
-/// A typed time has 3 decimals (3.333), the frame is at 3.33333. Without correcting that, a cut
-/// can start or end one frame off. Times that are not next to a frame stay as they are.
-fn snap_to_frame(time: f64, metadata: &VideoMetadata) -> f64 {
-    if metadata.is_vfr || metadata.fps <= 0.0 {
-        return time;
-    }
-    let frame_time = (time * metadata.fps).round() / metadata.fps;
-    if (time - frame_time).abs() <= 0.0011 { frame_time } else { time }
-}
-
-/// How far the video's frames are from the 0, 1/fps, 2/fps... grid, 0 when they are on it.
-/// In many MKV files the video starts a little (often 0.02 s) after the sound.
-fn frame_grid_offset(source_file: &str, metadata: &VideoMetadata) -> f64 {
-    if metadata.is_vfr || metadata.fps <= 0.0 {
-        return 0.0;
-    }
-    let ffprobe_bin = crate::media::probe::get_ffprobe_path();
-    let mut cmd = Command::new(&ffprobe_bin);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
-    }
-    let video_start = cmd
-        .args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=start_time", "-of", "csv=p=0", source_file])
-        .output()
-        .ok()
-        .and_then(|o| String::from_utf8_lossy(&o.stdout).lines().next()?.trim().parse::<f64>().ok())
-        .filter(|v| v.is_finite());
-    let Some(video_start) = video_start else { return 0.0 };
-    let frame = 1.0 / metadata.fps;
-    let offset = (video_start - file_start_time(source_file)).rem_euclid(frame);
-    // Next to the grid is on the grid.
-    if offset < 0.002 || frame - offset < 0.002 { 0.0 } else { offset }
-}
-
-/// The file's start time in seconds (ffprobe `format=start_time`), 0 when unknown.
-fn file_start_time(source_file: &str) -> f64 {
-    let ffprobe_bin = crate::media::probe::get_ffprobe_path();
-    let mut cmd = Command::new(&ffprobe_bin);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
-    }
-    cmd.args(["-v", "error", "-show_entries", "format=start_time", "-of", "csv=p=0", source_file])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<f64>().ok())
-        .filter(|v| v.is_finite())
-        .unwrap_or(0.0)
-}
-
 fn probe_packets_window(
     source_file: &str,
     win_start: f64,
@@ -1235,7 +1182,7 @@ pub fn plan_smart_export(
     // Cut times count from the file's start time, like ffmpeg's -ss, the player and the audio
     // part of the export. Packet times from ffprobe are absolute, so shift the cut by that start
     // (TV recordings and VOBs often start at 0.5 s, 1.4 s or even minutes, not 0).
-    let ts_offset = file_start_time(source_file).max(0.0);
+    let ts_offset = file_start_time(source_file);
     let eff_start = start + ts_offset;
     let eff_end = end + ts_offset;
 
@@ -1519,13 +1466,16 @@ pub fn get_smart_decode_anchor(
         return 0.0;
     }
 
-    let window_start = (start - 30.0).max(0.0);
-    let window_end = start + 2.0;
+    // Packet times are absolute, `start` counts from the file's start.
+    let file_start = file_start_time(source_file);
+    let window_start = (start + file_start - 30.0).max(0.0);
+    let window_end = start + file_start + 2.0;
     let (_, packets) = probe_packets_window(source_file, window_start, window_end);
     let mut best_anchor = 0.0;
     for pkt in packets {
-        if pkt.is_keyframe && pkt.pts_time <= start + epsilon && pkt.pts_time > best_anchor {
-            best_anchor = pkt.pts_time;
+        let time = pkt.pts_time - file_start;
+        if pkt.is_keyframe && time <= start + epsilon && time > best_anchor {
+            best_anchor = time;
         }
     }
     best_anchor
@@ -1926,6 +1876,7 @@ fn clip_loop(seg: &crate::state::Segment, fps: f64) -> Option<(f64, f64)> {
 fn loop_file_to<F>(
     ffmpeg_bin: &std::path::Path,
     base_path: &str,
+    base_length: f64,
     total: f64,
     fps: f64,
     target_path: &str,
@@ -1938,15 +1889,21 @@ where
 {
     // Half a frame short, so the first frame of a further repeat isn't included.
     let length = (total - 0.5 / fps.max(1.0)).max(0.001);
+    // A whole number of repeats needs no cut at the end. A cut there can leave a wrong frame or two.
+    let repeats = (total / base_length.max(0.001)).round().max(1.0);
+    let whole = (total - repeats * base_length).abs() < 0.5 / fps.max(1.0);
     let mut args: Vec<String> = vec![
         "-y".to_string(),
         "-hide_banner".to_string(),
         "-stream_loop".to_string(),
-        "-1".to_string(),
+        if whole { format!("{}", repeats as u64 - 1) } else { "-1".to_string() },
         "-i".to_string(),
         base_path.to_string(),
-        "-t".to_string(),
-        format!("{:.3}", length),
+    ];
+    if !whole {
+        args.extend(["-t".to_string(), format!("{:.3}", length)]);
+    }
+    args.extend([
         "-map".to_string(),
         "0".to_string(),
         "-c".to_string(),
@@ -1954,7 +1911,7 @@ where
         "-progress".to_string(),
         "pipe:1".to_string(),
         target_path.to_string(),
-    ];
+    ]);
     prepare_output_args(&mut args, target_path);
     run_ffmpeg_command(
         ffmpeg_bin,
@@ -3128,12 +3085,25 @@ where
     use crate::components::export_panel::resolve_filename_pattern;
     use std::path::Path;
 
+    // The frames the player showed at In and Out are the first and last frame of the clip.
+    // Each clip, and the part that repeats in a looped one.
+    let times: Vec<(f64, f64)> = segments
+        .iter()
+        .flat_map(|s| [(s.start, s.end), (s.start, s.loop_end.unwrap_or(s.end))])
+        .collect();
+    let ranges = crate::media::frame_time::clip_ranges(source_file, &times, metadata.fps, metadata.duration);
     let segments: Vec<crate::state::Segment> = segments
         .iter()
-        .map(|s| {
+        .zip(ranges.chunks(2))
+        .map(|(s, range)| {
             let mut s = s.clone();
-            s.start = snap_to_frame(s.start, metadata);
-            s.end = snap_to_frame(s.end, metadata);
+            let length = s.end - s.start;
+            (s.start, s.end) = range[0];
+            if s.loop_end.is_some() {
+                // A looped clip can last longer than the video: keep its length.
+                s.end = s.start + length;
+                s.loop_end = Some(range[1].1);
+            }
             s
         })
         .collect();
@@ -3324,9 +3294,10 @@ where
             // Chapters measured from where the copy really starts (FFmpeg would shift them by the
             // seek point, which lies a little after or before that keyframe).
             let chapter_file = write_clip_chapters(&metadata.chapters, copy_start, copy_duration);
+            if copy_seek > 0.0 {
+                args.extend(["-ss".to_string(), format!("{:.3}", copy_seek)]);
+            }
             args.extend(vec![
-                "-ss".to_string(),
-                format!("{:.3}", copy_seek),
                 "-i".to_string(),
                 source_file.to_string(),
             ]);
@@ -3452,16 +3423,14 @@ where
         // Smart on a codec it can't handle (e.g. DivX in AVI, VC-1) exports as Full re-encode.
         let smart_unsupported = settings.mode == "smart" && !smart_export_supported(metadata);
         if settings.mode == "accurate" || has_flip || has_crop || has_color_grade || rotate_needs_reencode || smart_unsupported {
-            // Start on the video's real frame. Otherwise the picture is moved by up to a frame and
-            // the last one is lost. A millisecond of room for files that round their times.
-            let offset = frame_grid_offset(source_file, metadata);
-            let start = if offset > 0.0 { start + offset - 0.0015 } else { start };
+            // `start` is the time of a frame. A little room, or rounding can lose that frame.
+            let start = if start > 0.0001 { start - 0.0001 } else { start };
             let raw_anchor = get_smart_decode_anchor(source_file, start, metadata);
-            let anchor = if raw_anchor <= 0.05 {
-                0.0
-            } else {
-                ((raw_anchor - 0.05).max(0.0) * 1000.0).floor() / 1000.0
-            };
+            // TS/VOB/MPG do not seek to a keyframe: start a little earlier there.
+            let timestamp_seek = crate::media::server::seek_pre_roll(source_file, 1.0) > 0.0;
+            let room = if timestamp_seek { 1.0 } else { 0.05 };
+            let anchor = ((raw_anchor - room) * 1000.0).floor() / 1000.0;
+            let anchor = if anchor < 1.0 { 0.0 } else { anchor };
             let fine_offset = (start - anchor).max(0.0);
 
             // Re-encode: the user's rotation is baked in by the transpose filter below, and ffmpeg's
@@ -3492,16 +3461,26 @@ where
             let target_pix_fmt = safe_reencode_pix_fmt(&effective_encoder, src_pix_fmt);
 
             let mut args = vec!["-y".to_string(), "-hide_banner".to_string()];
+            args.extend(input_seek(anchor));
             args.extend(vec![
-                "-ss".to_string(),
-                format!("{:.6}", anchor),
                 "-i".to_string(),
                 source_file.to_string(),
+            ]);
+            let sound_tracks = metadata.streams.iter().filter(|st| st.codec_type == "audio").count();
+            if timestamp_seek && export_audio_indices(&settings, metadata).len() < sound_tracks {
+                // TS/VOB/MPG: ffmpeg counts time from the first stream it uses. Read the unused sound
+                // too (and throw it away), or a muted export starts at another frame.
+                args.extend(
+                    ["-map", "0:a", "-c", "copy", "-t", &format!("{:.3}", fine_offset + seg_duration), "-f", "null", "-"]
+                        .map(String::from),
+                );
+            }
+            args.extend(vec![
                 "-ss".to_string(),
                 format!("{:.6}", fine_offset),
                 "-t".to_string(),
-                // ffmpeg counts from the first frame it keeps, so the room added above comes off.
-                format!("{:.6}", if offset > 0.0 { seg_duration - 0.002 } else { seg_duration }),
+                // ffmpeg counts from the first frame it keeps, so the frame at the end stays out.
+                format!("{:.6}", (seg_duration - 0.0005).max(0.0005)),
                 "-c:v".to_string(),
                 effective_encoder.clone(),
             ]);
@@ -3554,6 +3533,11 @@ where
 
             let mut vf_filters: Vec<String> = Vec::new();
             let mut temp_lut_cleanup: Option<PathBuf> = None;
+            // The sound starts well before the picture (some TV recordings): ffmpeg counts the length
+            // from the first frame, so stop the picture at the end of the clip.
+            if start < 10.0 && shown_frame_time(source_file, start).is_some_and(|first| first > start + 0.001) {
+                vf_filters.push(format!("settb=AVTB,trim=end={:.6}", fine_offset + seg_duration - 0.0005));
+            }
             if has_crop {
                 let src_w = if metadata.width > 0 { metadata.width as f64 } else { 1920.0 };
                 let src_h = if metadata.height > 0 { metadata.height as f64 } else { 1080.0 };
@@ -3876,9 +3860,8 @@ where
                     // the source display matrix is re-applied in the final mux.
                     head_args.push("-noautorotate".to_string());
                 }
+                head_args.extend(input_seek(head.seek_arg));
                 head_args.extend([
-                    "-ss".to_string(),
-                    format!("{:.6}", head.seek_arg),
                     "-copyts".to_string(),
                     "-i".to_string(),
                     source_file.to_string(),
@@ -3921,12 +3904,13 @@ where
                     let mut mid_ts_args = vec![
                         "-y".to_string(),
                         "-hide_banner".to_string(),
-                        "-ss".to_string(),
-                        format!("{:.6}", mid.seek_arg),
+                    ];
+                    mid_ts_args.extend(input_seek(mid.seek_arg));
+                    mid_ts_args.extend([
                         "-copyts".to_string(),
                         "-i".to_string(),
                         source_file.to_string(),
-                    ];
+                    ]);
                     if let Some(to_time) = mid.to_time {
                         mid_ts_args.push("-to".to_string());
                         mid_ts_args.push(format!("{:.6}", to_time));
@@ -3983,9 +3967,8 @@ where
                     ];
                     // VOB/MPG leave some frames without a timestamp; the copied middle lost them.
                     mid_args.extend(copy_input_fixes(source_file));
+                    mid_args.extend(input_seek(mid.seek_arg));
                     mid_args.extend([
-                        "-ss".to_string(),
-                        format!("{:.6}", mid.seek_arg),
                         "-copyts".to_string(),
                         "-i".to_string(),
                         source_file.to_string(),
@@ -4038,9 +4021,8 @@ where
                     // the source display matrix is re-applied in the final mux.
                     tail_args.push("-noautorotate".to_string());
                 }
+                tail_args.extend(input_seek(tail.seek_arg));
                 tail_args.extend([
-                    "-ss".to_string(),
-                    format!("{:.6}", tail.seek_arg),
                     "-copyts".to_string(),
                     "-i".to_string(),
                     source_file.to_string(),
@@ -4121,7 +4103,8 @@ where
                 // Start audio exactly where the video starts. `video_lead_in` is non-zero only
                 // when the cut begins before the first video frame (see plan_smart_export).
                 let audio_start = start + plan.video_lead_in;
-                let audio_duration = (seg_duration - plan.video_lead_in).max(0.001);
+                // Sound comes in pieces of 20 to 40 ms: a one-frame clip needs at least one of them.
+                let audio_duration = (seg_duration - plan.video_lead_in).max(0.045);
                 let audio_anchor = ((audio_start - 0.5).max(0.0) * 1000.0).floor() / 1000.0;
                 let audio_fine_offset = (audio_start - audio_anchor).max(0.0);
 
@@ -4376,6 +4359,7 @@ where
                     loop_file_to(
                         &ffmpeg_bin,
                         &base_str,
+                        loop_end - seg.start,
                         total,
                         loop_fps,
                         target,
@@ -4631,17 +4615,6 @@ mod tests {
         let _ = std::fs::remove_file(&copied);
         let frames: u32 = String::from_utf8_lossy(&counted.stdout).trim().parse().unwrap_or(0);
         assert!(frames >= 90, "only {} frames were copied", frames);
-    }
-
-    #[test]
-    fn test_typed_times_snap_to_the_frame() {
-        let mut meta = VideoMetadata::default();
-        meta.fps = 30.0;
-        assert_eq!(snap_to_frame(3.333, &meta), 100.0 / 30.0);
-        assert_eq!(snap_to_frame(3.667, &meta), 110.0 / 30.0);
-        assert_eq!(snap_to_frame(3.35, &meta), 3.35); // between two frames
-        meta.is_vfr = true;
-        assert_eq!(snap_to_frame(3.333, &meta), 3.333);
     }
 
     #[test]
@@ -5004,8 +4977,8 @@ mod tests {
             "Cutting from 0.0s before a 0.085s first video packet must not schedule an empty head recode"
         );
         assert!(
-            (plan.video_lead_in - 0.085).abs() < 0.01,
-            "Expected video_lead_in ~ 0.085s, got {}",
+            (plan.video_lead_in - (0.085 - file_start_time(&mkv_src_str))).abs() < 0.01,
+            "Expected the picture ~0.085s after the start of the file, got {}",
             plan.video_lead_in
         );
 
