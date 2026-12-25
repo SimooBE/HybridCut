@@ -5,22 +5,10 @@ use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
+use crate::components::modals::settings_modal::general_tab::{Choice, Toggle};
 use crate::media::cutter::{cancel_active_cut, execute_cut_job, get_ffmpeg_path};
 use crate::state::{load_presets, ExportSettings, Segment, VideoMetadata, CLIP_PALETTE};
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct PipelineStep {
-    pub id: usize,
-    pub tool_type: String, // "rotate" | "scene" | "silence" | "loudness" | "channel_repair" | "audio_sync" | "black_freeze"
-    pub rotate_deg: i32,    // 90 | 180 | 270
-    pub scene_threshold: f64,
-    pub silence_noise_db: f64,
-    pub silence_duration: f64,
-    pub target_lufs: f64,
-    pub repair_mode: String,
-    pub sync_offset_ms: f64,
-    pub glitch_action: String,
-}
+use crate::tools::modal::{options, Row};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum QuickActionState {
@@ -51,6 +39,9 @@ fn build_black_freeze_segments(
     glitches.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
 
     if mode == "defect" {
+        // A black part does not move either, so it is also found as frozen: keep it once.
+        let black: Vec<(f64, f64)> = glitches.iter().filter(|g| g.0 == "black").map(|g| (g.1, g.2)).collect();
+        glitches.retain(|g| g.0 == "black" || !black.iter().any(|b| b.0 <= g.1 + 0.1 && b.1 >= g.2 - 0.1));
         return glitches
             .into_iter()
             .enumerate()
@@ -135,50 +126,24 @@ fn build_black_freeze_segments(
     clean_segs
 }
 
-fn tool_label(tool: &str) -> &'static str {
-    match tool {
-        "scene" => "Scene Detection",
-        "silence" => "Remove Silence",
-        "loudness" => "Normalize Audio Loudness",
-        "channel_repair" => "Repair Stereo Channel",
-        "audio_sync" => "Fix Audio / Video Sync",
-        "black_freeze" => "Detect Black & Freeze Frames",
-        "rotate" => "Rotate Video",
-        _ => "Step",
-    }
-}
-
-fn tool_description(tool: &str) -> &'static str {
-    match tool {
-        "scene" => "Splits the video into clips at scene changes.",
-        "silence" => "Removes the parts quieter than the noise floor.",
-        "loudness" => "Normalizes the audio to the target loudness.",
-        "channel_repair" => "Copies or mixes one audio channel to both sides.",
-        "audio_sync" => "Shifts the audio by the offset.",
-        "black_freeze" => "Finds black and frozen sections.",
-        "rotate" => "Rotates the video.",
-        _ => "",
-    }
-}
-
-fn step_summary(step: &PipelineStep) -> String {
-    match step.tool_type.as_str() {
-        "scene" => format!("Sensitivity {:.2}", step.scene_threshold),
-        "silence" => format!("Below {:.0} dB", step.silence_noise_db),
-        "loudness" => format!("{:.0} LUFS", step.target_lufs),
-        "channel_repair" => match step.repair_mode.as_str() {
-            "left_to_both" => "Left to both".to_string(),
-            "right_to_both" => "Right to both".to_string(),
-            _ => "Downmix mono".to_string(),
-        },
-        "audio_sync" => format!("{:+.0} ms", step.sync_offset_ms),
-        "black_freeze" => if step.glitch_action == "defect" { "Defect clips only".to_string() } else { "Keep clean clips".to_string() },
-        "rotate" => match step.rotate_deg {
-            180 => "180°".to_string(),
-            270 => "90° counter-clockwise".to_string(),
-            _ => "90° clockwise".to_string(),
-        },
-        _ => String::new(),
+/// Slider with its value next to it.
+#[component]
+fn Slider(value: f64, min: f64, max: f64, step: f64, text: String, on_change: EventHandler<f64>) -> Element {
+    rsx! {
+        input {
+            r#type: "range",
+            min: "{min}",
+            max: "{max}",
+            step: "{step}",
+            class: "w-32 accent-teal-500 cursor-pointer",
+            value: "{value}",
+            oninput: move |e: Event<FormData>| {
+                if let Ok(v) = e.value().parse::<f64>() {
+                    on_change.call(v);
+                }
+            },
+        }
+        span { class: "w-16 text-right text-xs text-zinc-200 tabular-nums whitespace-nowrap", "{text}" }
     }
 }
 
@@ -192,22 +157,16 @@ pub fn QuickActionsModal(
     let mut current_state = use_signal(|| QuickActionState::Config);
     let presets = use_signal(load_presets);
 
-    let mut steps = use_signal(|| {
-        vec![PipelineStep {
-            id: 1,
-            tool_type: "scene".to_string(),
-            rotate_deg: 90,
-            scene_threshold: 0.30,
-            silence_noise_db: -30.0,
-            silence_duration: 0.50,
-            target_lufs: -14.0,
-            repair_mode: "left_to_both".to_string(),
-            sync_offset_ms: 0.0,
-            glitch_action: "clean".to_string(),
-        }]
-    });
-    let next_step_id = use_signal(|| 2usize);
-    let mut selected_step_id = use_signal(|| 1usize);
+    // How to cut: only one way at a time, because each one makes the list of clips.
+    let mut cut_by = use_signal(|| "none".to_string()); // "none" | "scene" | "silence" | "black_freeze"
+    let mut scene_threshold = use_signal(|| 0.30f64);
+    let mut silence_noise_db = use_signal(|| -30.0f64);
+    let mut glitch_action = use_signal(|| "clean".to_string()); // "clean" | "defect"
+    let mut loudness_on = use_signal(|| false);
+    let mut loudness_target = use_signal(|| -14.0f64);
+    let mut stereo_repair = use_signal(|| "none".to_string()); // "none" | "left_to_both" | "right_to_both" | "downmix_mono"
+    let mut sound_offset = use_signal(|| 0.0f64);
+    let mut rotation = use_signal(|| 0i32);
 
     let mut selected_preset_id = use_signal(|| {
         let p_list = presets.read();
@@ -263,49 +222,10 @@ pub fn QuickActionsModal(
         on_close.call(());
     };
 
-    let handle_add_step = move |_| {
-        let mut s_sig = steps;
-        let mut n_sig = next_step_id;
-        let mut list = s_sig.read().clone();
-        let nid = *n_sig.read();
-        n_sig.set(nid + 1);
-        list.push(PipelineStep {
-            id: nid,
-            tool_type: "rotate".to_string(),
-            rotate_deg: 90,
-            scene_threshold: 0.30,
-            silence_noise_db: -30.0,
-            silence_duration: 0.50,
-            target_lufs: -14.0,
-            repair_mode: "left_to_both".to_string(),
-            sync_offset_ms: 0.0,
-            glitch_action: "clean".to_string(),
-        });
-        s_sig.set(list);
-        let mut sel = selected_step_id;
-        sel.set(nid);
-    };
-
-    let handle_remove_step = move |id: usize| {
-        let mut s_sig = steps;
-        let mut list = s_sig.read().clone();
-        if list.len() > 1 {
-            let removed_pos = list.iter().position(|s| s.id == id).unwrap_or(0);
-            list.retain(|s| s.id != id);
-            let mut sel = selected_step_id;
-            if *sel.peek() == id {
-                let next = list[removed_pos.min(list.len() - 1)].id;
-                sel.set(next);
-            }
-            s_sig.set(list);
-        }
-    };
-
     let run_action = {
         let meta = metadata.clone();
         let timeline_segs = current_timeline_segments.clone();
         move |_| {
-            let current_steps = steps.read().clone();
             let target_preset_id = selected_preset_id.read().clone();
 
             let all_presets = presets.read().clone();
@@ -315,51 +235,18 @@ pub fn QuickActionsModal(
                 .map(|p| p.settings.clone())
                 .unwrap_or_else(|| ExportSettings::default());
 
-            // Extract pipeline properties from steps
-            let mut rotate_val = 0i32;
-            let mut has_scene = false;
-            let mut scene_thresh = 0.30f64;
-            let mut has_silence = false;
-            let mut silence_noise = -30.0f64;
-            let mut silence_dur = 0.50f64;
-            let mut has_loudness = false;
-            let mut target_lufs = -14.0f64;
-            let mut channel_repair_mode: Option<String> = None;
-            let mut sync_offset = 0.0f64;
-            let mut has_black_freeze = false;
-            let mut black_freeze_action = "clean".to_string();
-
-            for step in &current_steps {
-                match step.tool_type.as_str() {
-                    "rotate" => {
-                        rotate_val = step.rotate_deg;
-                    }
-                    "scene" => {
-                        has_scene = true;
-                        scene_thresh = step.scene_threshold;
-                    }
-                    "silence" => {
-                        has_silence = true;
-                        silence_noise = step.silence_noise_db;
-                        silence_dur = step.silence_duration;
-                    }
-                    "loudness" => {
-                        has_loudness = true;
-                        target_lufs = step.target_lufs;
-                    }
-                    "channel_repair" => {
-                        channel_repair_mode = Some(step.repair_mode.clone());
-                    }
-                    "audio_sync" => {
-                        sync_offset = step.sync_offset_ms;
-                    }
-                    "black_freeze" => {
-                        has_black_freeze = true;
-                        black_freeze_action = step.glitch_action.clone();
-                    }
-                    _ => {}
-                }
-            }
+            let rotate_val = *rotation.read();
+            let has_scene = *cut_by.read() == "scene";
+            let scene_thresh = *scene_threshold.read();
+            let has_silence = *cut_by.read() == "silence";
+            let silence_noise = *silence_noise_db.read();
+            let silence_dur = 0.50f64;
+            let has_loudness = *loudness_on.read();
+            let target_lufs = *loudness_target.read();
+            let channel_repair_mode = Some(stereo_repair.read().clone()).filter(|m| m != "none");
+            let sync_offset = *sound_offset.read();
+            let has_black_freeze = *cut_by.read() == "black_freeze";
+            let black_freeze_action = glitch_action.read().clone();
 
             applied_rotation_deg.set(rotate_val);
             cancel_flag.read().store(false, Ordering::Relaxed);
@@ -866,6 +753,14 @@ pub fn QuickActionsModal(
                                 return;
                             }
 
+                            if glitch_list.is_empty() && black_freeze_action == "defect" {
+                                crate::media::command_log::complete_command(&tracked_id, Some("Nothing found".to_string()));
+                                crate::media::taskbar::clear();
+                                error_msg.set(Some("No black or frozen parts were found, so there is nothing to save.".to_string()));
+                                current_state.set(QuickActionState::Error);
+                                return;
+                            }
+
                             segments_to_export = build_black_freeze_segments(
                                 glitch_list,
                                 dur,
@@ -1000,11 +895,18 @@ pub fn QuickActionsModal(
     let p_pct = *overall_progress.read();
     let state = *current_state.read();
 
-    let sel_id = *selected_step_id.read();
-    let step_list = steps.read().clone();
-    let step_count = step_list.len();
-    let selected_pos = step_list.iter().position(|s| s.id == sel_id).unwrap_or(0);
-    let selected_step = step_list.get(selected_pos).cloned();
+    let cut = cut_by.read().clone();
+    let cut_hint = match cut.as_str() {
+        "scene" => "A new clip at every scene change",
+        "silence" => "Leaves out the silent parts",
+        "black_freeze" => "Finds the black and frozen parts",
+        _ => "Uses the clips you have now",
+    };
+    let nothing_chosen = cut == "none"
+        && !*loudness_on.read()
+        && *stereo_repair.read() == "none"
+        && *sound_offset.read() == 0.0
+        && *rotation.read() == 0;
 
     rsx! {
         div {
@@ -1015,14 +917,13 @@ pub fn QuickActionsModal(
             },
 
             div {
-                class: "bg-[#18191d] border border-zinc-800 rounded-lg w-full shadow-2xl overflow-hidden flex flex-col",
-                style: "max-width: 780px; max-height: 90vh;",
+                class: "bg-[#18191d] border border-zinc-700/80 rounded-xl w-full max-w-2xl max-h-[90vh] shadow-2xl overflow-hidden flex flex-col",
                 onclick: move |e| e.stop_propagation(),
 
-                div { class: "px-6 py-4 border-b border-zinc-800 flex items-center justify-between shrink-0",
+                div { class: "px-5 py-3.5 border-b border-zinc-800 bg-[#15161a] flex items-center justify-between shrink-0",
                     div {
                         h3 { class: "text-sm font-semibold text-zinc-100", "Quick Actions" }
-                        p { class: "text-[11px] text-zinc-500 mt-0.5", "Runs the steps in order, then exports." }
+                        p { class: "text-[11px] text-zinc-500 mt-0.5", "Choose what to do, then export everything at once" }
                     }
 
                     if state != QuickActionState::Running {
@@ -1042,279 +943,103 @@ pub fn QuickActionsModal(
                 }
 
                 if state == QuickActionState::Config {
-                    div {
-                        class: "text-xs text-zinc-300 min-h-0",
-                        style: "display: grid; grid-template-columns: 260px 1fr; height: 360px;",
-
-                        div { class: "bg-[#15161a] border-r border-zinc-800 p-3 flex flex-col min-h-0",
-                            p { class: "text-[12px] font-semibold text-zinc-100 px-2 pt-1 pb-2.5", "Steps" }
-                            div { class: "flex-1 min-h-0 overflow-y-auto space-y-0.5",
-                                for (idx, step) in step_list.iter().enumerate() {
-                                    {
-                                        let sid = step.id;
-                                        let is_sel = idx == selected_pos;
-                                        let title = tool_label(&step.tool_type);
-                                        let summary = step_summary(step);
-                                        rsx! {
-                                            div {
-                                                key: "{sid}",
-                                                class: if is_sel {
-                                                    "relative flex items-start gap-2.5 px-2.5 py-2 rounded-md cursor-pointer"
-                                                } else {
-                                                    "relative flex items-start gap-2.5 px-2.5 py-2 rounded-md hover:bg-zinc-800/50 cursor-pointer transition"
-                                                },
-                                                style: if is_sel { "background: var(--hc-row-sel, #232429);" } else { "" },
-                                                onclick: move |_| selected_step_id.set(sid),
-                                                if is_sel {
-                                                    div { class: "absolute left-0 top-2 bottom-2 rounded-full", style: "width: 2px; background: rgb(var(--accent-500-rgb));" }
-                                                }
-                                                span {
-                                                    class: "w-5 h-5 shrink-0 rounded flex items-center justify-center text-[11px] tabular-nums",
-                                                    style: if is_sel { "background: rgb(var(--accent-500-rgb)); color: var(--accent-fg, #000); font-weight: 600;" } else { "background: var(--hc-chip-bg, #27272a); color: var(--hc-chip-fg, #a1a1aa);" },
-                                                    "{idx + 1}"
-                                                }
-                                                div { class: "min-w-0 flex-1",
-                                                    p { class: "text-[12px] text-zinc-200 truncate", "{title}" }
-                                                    p { class: "text-[11px] text-zinc-500 truncate", "{summary}" }
-                                                }
-                                                if is_sel && step_count > 1 {
-                                                    button {
-                                                        r#type: "button",
-                                                        title: "Remove step",
-                                                        class: "shrink-0 p-1 text-rose-400 hover:text-rose-300 rounded transition cursor-pointer",
-                                                        onclick: move |e| {
-                                                            e.stop_propagation();
-                                                            handle_remove_step(sid);
-                                                        },
-                                                        svg { class: "w-3.5 h-3.5", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", stroke_linecap: "round",
-                                                            path { d: "M18 6 6 18" }
-                                                            path { d: "m6 6 12 12" }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
+                    div { class: "p-5 overflow-y-auto",
+                        div { class: "border border-zinc-800 rounded-md divide-y divide-zinc-800",
+                            Row { label: "Cut", hint: "{cut_hint}",
+                                Choice {
+                                    options: options(&[("none", "Off"), ("scene", "Scenes"), ("silence", "Silence"), ("black_freeze", "Black & Freeze")]),
+                                    value: cut.clone(),
+                                    on_change: move |v| cut_by.set(v),
+                                }
+                            }
+                            if cut == "scene" {
+                                Row { label: "Sensitivity", hint: "A lower number finds more scenes",
+                                    Slider {
+                                        value: *scene_threshold.read(),
+                                        min: 0.10,
+                                        max: 0.80,
+                                        step: 0.05,
+                                        text: "{scene_threshold.read():.2}",
+                                        on_change: move |v| scene_threshold.set(v),
+                                    }
+                                }
+                            } else if cut == "silence" {
+                                Row { label: "Silent below", hint: "For at least half a second",
+                                    Slider {
+                                        value: *silence_noise_db.read(),
+                                        min: -50.0,
+                                        max: -15.0,
+                                        step: 1.0,
+                                        text: "{silence_noise_db.read():.0} dB",
+                                        on_change: move |v| silence_noise_db.set(v),
+                                    }
+                                }
+                            } else if cut == "black_freeze" {
+                                Row { label: "Save",
+                                    Choice {
+                                        options: options(&[("clean", "Everything else"), ("defect", "Only these parts")]),
+                                        value: glitch_action.read().clone(),
+                                        on_change: move |v| glitch_action.set(v),
                                     }
                                 }
                             }
-                            button {
-                                r#type: "button",
-                                class: "mt-2 shrink-0 w-full flex items-center gap-1.5 px-2.5 py-2 rounded-md border border-dashed border-zinc-700 text-[12px] text-zinc-400 hover:text-zinc-200 hover:border-zinc-500 transition cursor-pointer",
-                                onclick: handle_add_step,
-                                svg { class: "w-3.5 h-3.5", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", stroke_linecap: "round",
-                                    path { d: "M12 5v14M5 12h14" }
+                            Row { label: "Normalize loudness", hint: "Makes the sound equally loud",
+                                if *loudness_on.read() {
+                                    Slider {
+                                        value: *loudness_target.read(),
+                                        min: -30.0,
+                                        max: -9.0,
+                                        step: 1.0,
+                                        text: "{loudness_target.read():.0} LUFS",
+                                        on_change: move |v| loudness_target.set(v),
+                                    }
                                 }
-                                span { "Add step" }
+                                div { class: "ml-1",
+                                    Toggle { on: *loudness_on.read(), on_change: move |v| loudness_on.set(v) }
+                                }
                             }
-                        }
-
-                        div { class: "p-6 overflow-y-auto min-h-0",
-                            if let Some(step) = selected_step.clone() {
-                                {
-                                    let step_id = step.id;
-                                    let current_tool = step.tool_type.clone();
-                                    let current_rot = step.rotate_deg;
-                                    let current_thresh = step.scene_threshold;
-                                    let current_sil_db = step.silence_noise_db;
-                                    let current_lufs = step.target_lufs;
-                                    let current_repair = step.repair_mode.clone();
-                                    let current_sync = step.sync_offset_ms;
-                                    let current_glitch_action = step.glitch_action.clone();
-                                    let description = tool_description(&current_tool);
-                                    rsx! {
-                                        div {
-                                            label { class: "block text-[11px] text-zinc-400 mb-1.5", "Step {selected_pos + 1} · Tool" }
-                                            select {
-                                                class: "w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-zinc-200 text-xs focus:outline-none focus:border-teal-500 cursor-pointer",
-                                                value: "{current_tool}",
-                                                onchange: move |e: Event<FormData>| {
-                                                    let val = e.value();
-                                                    let mut list = steps.read().clone();
-                                                    if let Some(target) = list.iter_mut().find(|s| s.id == step_id) {
-                                                        target.tool_type = val;
-                                                    }
-                                                    steps.set(list);
-                                                },
-                                                    option { value: "scene", selected: current_tool == "scene", "Scene Detection" }
-                                                    option { value: "silence", selected: current_tool == "silence", "Remove Silence" }
-                                                    option { value: "loudness", selected: current_tool == "loudness", "Normalize Audio Loudness" }
-                                                    option { value: "channel_repair", selected: current_tool == "channel_repair", "Repair Stereo Channel" }
-                                                    option { value: "audio_sync", selected: current_tool == "audio_sync", "Fix Audio / Video Sync" }
-                                                    option { value: "black_freeze", selected: current_tool == "black_freeze", "Detect Black & Freeze Frames" }
-                                                    option { value: "rotate", selected: current_tool == "rotate", "Rotate Video" }
-                                            }
-                                            p { class: "text-[11px] text-zinc-500 mt-2", "{description}" }
-                                        }
-                                        div { class: "border-t border-zinc-800", style: "margin: 20px 0;" }
-                                        if current_tool == "rotate" {
-                                            div { class: "space-y-2",
-                                                label { class: "block text-[11px] text-zinc-400 mb-1.5", "Angle" }
-                                                select {
-                                                    class: "w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-zinc-200 text-xs focus:outline-none focus:border-teal-500 cursor-pointer",
-                                                    value: "{current_rot}",
-                                                    onchange: move |e: Event<FormData>| {
-                                                        if let Ok(v) = e.value().parse::<i32>() {
-                                                            let mut list = steps.read().clone();
-                                                            if let Some(target) = list.iter_mut().find(|s| s.id == step_id) {
-                                                                target.rotate_deg = v;
-                                                            }
-                                                            steps.set(list);
-                                                        }
-                                                    },
-                                                    option { value: "90", "90° Clockwise" }
-                                                    option { value: "180", "180°" }
-                                                    option { value: "270", "270° Clockwise (90° CCW)" }
-                                                }
-                                            }
-                                        } else if current_tool == "scene" {
-                                            div { class: "space-y-2",
-                                                div { class: "flex items-center justify-between text-[11px] text-zinc-400",
-                                                    span { "Sensitivity" }
-                                                    span { class: "tabular-nums text-zinc-200", "{current_thresh:.2}" }
-                                                }
-                                                input {
-                                                    r#type: "range",
-                                                    min: "0.10",
-                                                    max: "0.80",
-                                                    step: "0.05",
-                                                    class: "w-full accent-teal-500 cursor-pointer",
-                                                    value: "{current_thresh}",
-                                                    oninput: move |e: Event<FormData>| {
-                                                        if let Ok(v) = e.value().parse::<f64>() {
-                                                            let mut list = steps.read().clone();
-                                                            if let Some(target) = list.iter_mut().find(|s| s.id == step_id) {
-                                                                target.scene_threshold = v;
-                                                            }
-                                                            steps.set(list);
-                                                        }
-                                                    }
-                                                }
-                                                div { class: "flex justify-between text-[11px] text-zinc-500",
-                                                    span { "0.10" }
-                                                    span { "0.80" }
-                                                }
-                                            }
-                                        } else if current_tool == "silence" {
-                                            div { class: "space-y-2",
-                                                div { class: "flex items-center justify-between text-[11px] text-zinc-400",
-                                                    span { "Noise Floor" }
-                                                    span { class: "tabular-nums text-zinc-200", "{current_sil_db:.0} dB" }
-                                                }
-                                                input {
-                                                    r#type: "range",
-                                                    min: "-50.0",
-                                                    max: "-15.0",
-                                                    step: "1.0",
-                                                    class: "w-full accent-teal-500 cursor-pointer",
-                                                    value: "{current_sil_db}",
-                                                    oninput: move |e: Event<FormData>| {
-                                                        if let Ok(v) = e.value().parse::<f64>() {
-                                                            let mut list = steps.read().clone();
-                                                            if let Some(target) = list.iter_mut().find(|s| s.id == step_id) {
-                                                                target.silence_noise_db = v;
-                                                            }
-                                                            steps.set(list);
-                                                        }
-                                                    }
-                                                }
-                                                div { class: "flex justify-between text-[11px] text-zinc-500",
-                                                    span { "−50 dB" }
-                                                    span { "−15 dB" }
-                                                }
-                                            }
-                                        } else if current_tool == "loudness" {
-                                            div { class: "space-y-2",
-                                                div { class: "flex items-center justify-between text-[11px] text-zinc-400",
-                                                    span { "Target LUFS" }
-                                                    span { class: "tabular-nums text-zinc-200", "{current_lufs:.1} LUFS" }
-                                                }
-                                                input {
-                                                    r#type: "range",
-                                                    min: "-30.0",
-                                                    max: "-9.0",
-                                                    step: "1.0",
-                                                    class: "w-full accent-teal-500 cursor-pointer",
-                                                    value: "{current_lufs}",
-                                                    oninput: move |e: Event<FormData>| {
-                                                        if let Ok(v) = e.value().parse::<f64>() {
-                                                            let mut list = steps.read().clone();
-                                                            if let Some(target) = list.iter_mut().find(|s| s.id == step_id) {
-                                                                target.target_lufs = v;
-                                                            }
-                                                            steps.set(list);
-                                                        }
-                                                    }
-                                                }
-                                                div { class: "flex justify-between text-[11px] text-zinc-500",
-                                                    span { "−30 LUFS" }
-                                                    span { "−9 LUFS" }
-                                                }
-                                            }
-                                        } else if current_tool == "channel_repair" {
-                                            div { class: "space-y-2",
-                                                label { class: "block text-[11px] text-zinc-400 mb-1.5", "Routing" }
-                                                select {
-                                                    class: "w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-zinc-200 text-xs focus:outline-none focus:border-teal-500 cursor-pointer",
-                                                    value: "{current_repair}",
-                                                    onchange: move |e: Event<FormData>| {
-                                                        let val = e.value();
-                                                        let mut list = steps.read().clone();
-                                                        if let Some(target) = list.iter_mut().find(|s| s.id == step_id) {
-                                                            target.repair_mode = val;
-                                                        }
-                                                        steps.set(list);
-                                                    },
-                                                    option { value: "left_to_both", "Left to Both" }
-                                                    option { value: "right_to_both", "Right to Both" }
-                                                    option { value: "downmix_mono", "Downmix Mono" }
-                                                }
-                                            }
-                                        } else if current_tool == "audio_sync" {
-                                            div { class: "space-y-2",
-                                                div { class: "flex items-center justify-between text-[11px] text-zinc-400",
-                                                    span { "Offset" }
-                                                    span { class: "tabular-nums text-zinc-200", "{current_sync:.0} ms" }
-                                                }
-                                                input {
-                                                    r#type: "range",
-                                                    min: "-1000.0",
-                                                    max: "1000.0",
-                                                    step: "25.0",
-                                                    class: "w-full accent-teal-500 cursor-pointer",
-                                                    value: "{current_sync}",
-                                                    oninput: move |e: Event<FormData>| {
-                                                        if let Ok(v) = e.value().parse::<f64>() {
-                                                            let mut list = steps.read().clone();
-                                                            if let Some(target) = list.iter_mut().find(|s| s.id == step_id) {
-                                                                target.sync_offset_ms = v;
-                                                            }
-                                                            steps.set(list);
-                                                        }
-                                                    }
-                                                }
-                                                div { class: "flex justify-between text-[11px] text-zinc-500",
-                                                    span { "−1000 ms" }
-                                                    span { "+1000 ms" }
-                                                }
-                                            }
-                                        } else if current_tool == "black_freeze" {
-                                            div { class: "space-y-2",
-                                                label { class: "block text-[11px] text-zinc-400 mb-1.5", "Mode" }
-                                                select {
-                                                    class: "w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-zinc-200 text-xs focus:outline-none focus:border-teal-500 cursor-pointer",
-                                                    value: "{current_glitch_action}",
-                                                    onchange: move |e: Event<FormData>| {
-                                                        let val = e.value();
-                                                        let mut list = steps.read().clone();
-                                                        if let Some(target) = list.iter_mut().find(|s| s.id == step_id) {
-                                                            target.glitch_action = val;
-                                                        }
-                                                        steps.set(list);
-                                                    },
-                                                    option { value: "clean", "Remove Defects (Clean Clips)" }
-                                                    option { value: "defect", "Defect Clips Only" }
-                                                }
-                                            }
+                            Row { label: "Repair stereo", hint: "When one side has no sound",
+                                Choice {
+                                    options: options(&[("none", "Off"), ("left_to_both", "Left to both"), ("right_to_both", "Right to both"), ("downmix_mono", "Mono")]),
+                                    value: stereo_repair.read().clone(),
+                                    on_change: move |v| stereo_repair.set(v),
+                                }
+                            }
+                            Row {
+                                label: "Move the sound",
+                                hint: match *sound_offset.read() {
+                                    v if v > 0.0 => "The sound starts later",
+                                    v if v < 0.0 => "The sound starts earlier",
+                                    _ => "When it doesn't match the picture",
+                                },
+                                Slider {
+                                    value: *sound_offset.read(),
+                                    min: -1000.0,
+                                    max: 1000.0,
+                                    step: 25.0,
+                                    text: if *sound_offset.read() == 0.0 { "0 ms".to_string() } else { format!("{:+.0} ms", *sound_offset.read()) },
+                                    on_change: move |v| sound_offset.set(v),
+                                }
+                            }
+                            Row { label: "Rotate",
+                                Choice {
+                                    options: options(&[("0", "Off"), ("270", "90\u{b0} left"), ("90", "90\u{b0} right"), ("180", "180\u{b0}")]),
+                                    value: rotation.read().to_string(),
+                                    on_change: move |v: String| rotation.set(v.parse().unwrap_or(0)),
+                                }
+                            }
+                            Row { label: "Export preset",
+                                select {
+                                    class: "bg-zinc-900 border border-zinc-700 rounded-md px-3 py-1.5 text-zinc-200 text-xs focus:outline-none focus:border-teal-500 cursor-pointer",
+                                    style: "width: 240px;",
+                                    value: "{selected_preset_id}",
+                                    onchange: move |e: Event<FormData>| selected_preset_id.set(e.value()),
+                                    for p in presets.read().iter() {
+                                        option {
+                                            key: "{p.id}",
+                                            value: "{p.id}",
+                                            selected: *selected_preset_id.read() == p.id,
+                                            "{p.name}"
                                         }
                                     }
                                 }
@@ -1361,7 +1086,12 @@ pub fn QuickActionsModal(
                                             svg { class: "w-4 h-4 shrink-0 text-emerald-400", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", stroke_linecap: "round", stroke_linejoin: "round",
                                                 polyline { points: "20 6 9 17 4 12" }
                                             }
-                                            span { class: "truncate", "Export complete." }
+                                            span { class: "truncate",
+                                                {
+                                                    let n = created_output_files.read().len();
+                                                    if n == 1 { "Saved 1 file".to_string() } else { format!("Saved {} files", n) }
+                                                }
+                                            }
                                         }
                                         span { class: "tabular-nums font-semibold text-xs text-emerald-400", "100%" }
                                     }
@@ -1392,26 +1122,10 @@ pub fn QuickActionsModal(
                     }
                 }
 
-                div { class: "px-6 py-4 border-t border-zinc-800 flex items-center justify-between gap-3 shrink-0 bg-[#141519]",
+                div { class: "px-5 py-3 border-t border-zinc-800 flex items-center justify-between gap-3 shrink-0 bg-[#15161a]",
                     match state {
                         QuickActionState::Config => rsx! {
-                            div { class: "flex items-center gap-2.5 min-w-0",
-                                label { class: "text-[11px] text-zinc-400 shrink-0", "Export preset" }
-                                select {
-                                    class: "bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-zinc-200 text-xs focus:outline-none focus:border-teal-500 cursor-pointer",
-                                    style: "width: 220px;",
-                                    value: "{selected_preset_id}",
-                                    onchange: move |e: Event<FormData>| selected_preset_id.set(e.value()),
-                                    for p in presets.read().iter() {
-                                        option {
-                                            key: "{p.id}",
-                                            value: "{p.id}",
-                                            selected: *selected_preset_id.read() == p.id,
-                                            "{p.name}"
-                                        }
-                                    }
-                                }
-                            }
+                            p { class: "text-xs text-zinc-400 min-w-0", if nothing_chosen { "Choose at least one action" } }
                             div { class: "flex items-center gap-2 shrink-0",
                                 button {
                                     r#type: "button",
@@ -1424,7 +1138,8 @@ pub fn QuickActionsModal(
                                 }
                                 button {
                                     r#type: "button",
-                                    class: "px-5 py-2 bg-[#e2ff22] hover:bg-[#a7cb12] text-black font-semibold rounded-md text-xs transition cursor-pointer",
+                                    disabled: nothing_chosen,
+                                    class: "px-5 py-2 bg-[#e2ff22] hover:bg-[#a7cb12] text-black font-semibold rounded-md text-xs transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed",
                                     onclick: run_action,
                                     "Start"
                                 }
@@ -1501,5 +1216,22 @@ pub fn QuickActionsModal(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_black_part_is_saved_once() {
+        let found = vec![
+            ("freeze".to_string(), 0.0, 6.0),
+            ("black".to_string(), 15.0, 17.0),
+            ("freeze".to_string(), 15.03, 17.0),
+        ];
+        let parts = build_black_freeze_segments(found, 24.0, "defect");
+        assert_eq!(parts.iter().map(|p| (p.start, p.end)).collect::<Vec<_>>(), [(0.0, 6.0), (15.0, 17.0)]);
+        assert_eq!(parts[1].name, "Black Gap 2");
     }
 }

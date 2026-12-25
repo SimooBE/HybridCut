@@ -157,7 +157,7 @@ The opposite: saves every track in your video as its own file.
 
 ## More
 
-- **Quick Actions** runs several steps in a row, then exports. For example: remove silence, normalize the sound, export.
+- **Quick Actions** does several things in one export. For example: leave out the silent parts, normalize the sound and rotate the video.
 - **Scan Keyframes** marks the keyframes on the timeline. [Why that helps](export-modes.md#why-keyframes-matter).
 - **Snapshot**, the last button under the video, saves the current frame as a picture next to your video.
 - **Batch Process Files** and **Batch Queue Manager** work through many videos, one after another. [Read more](batch-and-queue.md).

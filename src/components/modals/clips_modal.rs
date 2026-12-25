@@ -2,6 +2,7 @@ use dioxus::prelude::*;
 use crate::components::modals::settings_modal::general_tab::{Choice, Toggle};
 use crate::state::{Segment, VideoMetadata};
 use crate::time_utils::{format_bytes, format_timecode};
+use crate::tools::modal::{options, Row};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ClipsModalTab {
@@ -70,26 +71,6 @@ fn NumberField(value: Signal<String>, step: f64, min: f64) -> Element {
             }
         }
     }
-}
-
-/// One line: what it is on the left, the control on the right.
-#[component]
-fn Row(label: String, #[props(default)] hint: String, children: Element) -> Element {
-    rsx! {
-        div { class: "px-4 py-2.5 flex items-center justify-between gap-4",
-            div { class: "min-w-0",
-                p { class: "text-[12px] text-zinc-100", "{label}" }
-                if !hint.is_empty() {
-                    p { class: "text-[11px] text-zinc-500 mt-0.5", "{hint}" }
-                }
-            }
-            div { class: "flex items-center gap-2 shrink-0", {children} }
-        }
-    }
-}
-
-fn options(list: &[(&str, &str)]) -> Vec<(String, String)> {
-    list.iter().map(|(value, label)| (value.to_string(), label.to_string())).collect()
 }
 
 #[component]

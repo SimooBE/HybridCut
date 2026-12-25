@@ -143,3 +143,24 @@ pub fn NumberStepper(
         }
     }
 }
+
+/// One line: what it is on the left, the control on the right.
+#[component]
+pub fn Row(label: String, #[props(default)] hint: String, children: Element) -> Element {
+    rsx! {
+        div { class: "px-4 py-2.5 flex items-center justify-between gap-4",
+            div { class: "min-w-0",
+                p { class: "text-[12px] text-zinc-100", "{label}" }
+                if !hint.is_empty() {
+                    p { class: "text-[11px] text-zinc-500 mt-0.5", "{hint}" }
+                }
+            }
+            div { class: "flex items-center gap-2 shrink-0", {children} }
+        }
+    }
+}
+
+/// The choices of a `Choice`, as (value, label).
+pub fn options(list: &[(&str, &str)]) -> Vec<(String, String)> {
+    list.iter().map(|(value, label)| (value.to_string(), label.to_string())).collect()
+}
