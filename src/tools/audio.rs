@@ -703,6 +703,42 @@ pub fn AudioExtractModal(
 }
 
 
+/// Why the synced copy could not be saved, for the user: what happened, what to do about it, and
+/// FFmpeg's text, only for errors HybridCut can't explain itself.
+#[derive(Clone, Debug, PartialEq)]
+struct SyncError {
+    title: &'static str,
+    advice: &'static str,
+    output: String,
+}
+
+fn explain_sync_error(output: &str, source_exists: bool) -> SyncError {
+    let (title, advice) = if !source_exists {
+        ("The video was moved or deleted", "Open it again from its new place, then set the offset again.")
+    } else if output.contains("matches no streams") {
+        ("This video has no sound", "There is nothing to sync. Open a video that has sound.")
+    } else if output.contains("No space left on device") {
+        ("The disk is full", "Free some space on the disk where the video is, then click Apply again.")
+    } else if output.contains("Permission denied")
+        || output.contains("Read-only file system")
+        || output.contains("Error opening output")
+    {
+        (
+            "HybridCut can't save in this folder",
+            "The synced copy is saved next to the original. Move the video to another folder, open it again, and click Apply.",
+        )
+    } else if output.contains("Invalid data found") || output.contains("moov atom not found") {
+        ("This video is damaged or incomplete", "Copy or download the file again, then try the new one.")
+    } else {
+        return SyncError {
+            title: "HybridCut couldn't save the synced video",
+            advice: "",
+            output: if output.is_empty() { "FFmpeg gave no reason.".to_string() } else { output.to_string() },
+        };
+    };
+    SyncError { title, advice, output: String::new() }
+}
+
 #[component]
 pub fn AudioSyncModal(
     video_path: String,
@@ -715,6 +751,8 @@ pub fn AudioSyncModal(
     let mut input_str     = use_signal(|| "0".to_string());
     let mut is_processing = use_signal(|| false);
     let mut success_msg   = use_signal(|| None::<String>);
+    let mut sync_error    = use_signal(|| None::<SyncError>);
+    let mut saved_path    = use_signal(String::new);
 
     let format_offset = |ms: f64| -> String {
         if ms == 0.0 { return "0".to_string(); }
@@ -729,6 +767,8 @@ pub fn AudioSyncModal(
         let v_path = video_path.clone();
         let off = *offset_ms.read() / 1000.0;
         is_processing.set(true);
+        success_msg.set(None);
+        sync_error.set(None);
         spawn(async move {
             let p = Path::new(&v_path);
             let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("video");
@@ -737,7 +777,7 @@ pub fn AudioSyncModal(
             let out_str = out.to_string_lossy().to_string();
 
             let ffmpeg = crate::media::cutter::get_ffmpeg_path();
-            let mut args = vec!["-y".to_string(), "-hide_banner".to_string()];
+            let mut args = ["-y", "-hide_banner", "-loglevel", "error"].map(String::from).to_vec();
             // Input 0 is the shifted copy. Subtitles follow the picture; attachments (fonts) are kept.
             if off > 0.0 {
                 args.extend(["-itsoffset".to_string(), format!("{:.3}", off),
@@ -761,20 +801,30 @@ pub fn AudioSyncModal(
             #[cfg(windows)] { cmd.creation_flags(0x08000000); }
             cmd.args(&args);
 
-            if let Ok(mut c) = cmd.spawn() {
-                if let Ok(st) = c.wait().await {
-                    if st.success() {
-                        crate::media::command_log::complete_command(&tracked_id, Some(format!("Saved to {}", out_str)));
-                        success_msg.set(Some(format!("Saved to {}", out_str)));
-                    } else {
-                        crate::media::command_log::fail_command(&tracked_id, "Audio sync process exited with an error", None);
-                    }
-                } else {
-                    crate::media::command_log::fail_command(&tracked_id, "Failed waiting on sync process", None);
+            cmd.stdin(Stdio::null());
+
+            let failure = match cmd.output().await {
+                Ok(o) if o.status.success() => None,
+                Ok(o) => Some(String::from_utf8_lossy(&o.stderr).trim().to_string()),
+                Err(e) => Some(format!("Could not start FFmpeg: {}", e)),
+            };
+            match failure {
+                None => {
+                    crate::media::command_log::complete_command(&tracked_id, Some(format!("Saved to {}", out_str)));
+                    saved_path.set(out_str.clone());
+                    success_msg.set(Some(format!("Saved to {}", out_str)));
                 }
-            } else {
-                crate::media::command_log::fail_command(&tracked_id, "Failed to spawn FFmpeg process", None);
+                Some(output) => {
+                    crate::media::command_log::fail_command(&tracked_id, if output.is_empty() { "FFmpeg failed" } else { &output }, None);
+                    // Don't leave an unfinished file behind.
+                    let _ = std::fs::remove_file(&out);
+                    sync_error.set(Some(explain_sync_error(&output, p.exists())));
+                }
             }
+            // The result is below the video: scroll to it once it is there.
+            let _ = dioxus::document::eval(
+                "setTimeout(() => document.getElementById('hc-sync-result')?.scrollIntoView({ block: 'end', behavior: 'smooth' }), 100);",
+            );
             is_processing.set(false);
         });
     }};
@@ -1107,8 +1157,23 @@ pub fn AudioSyncModal(
                             }
                         }
 
+                        if let Some(err) = sync_error.read().as_ref() {
+                            div { id: "hc-sync-result", class: "p-4 bg-[#101115] border border-zinc-800 rounded-xl space-y-3 select-text",
+                                p { class: "text-sm font-semibold text-rose-300", "{err.title}" }
+                                if !err.advice.is_empty() {
+                                    div { class: "space-y-1",
+                                        p { class: "text-xs font-semibold text-zinc-400", "What to do" }
+                                        p { class: "text-xs leading-relaxed text-zinc-200", "{err.advice}" }
+                                    }
+                                }
+                                if !err.output.is_empty() {
+                                    div { class: "max-h-48 overflow-y-auto border border-zinc-800 rounded-md p-3 font-mono text-[11px] leading-relaxed text-zinc-300 whitespace-pre-wrap break-words", "{err.output}" }
+                                }
+                            }
+                        }
+
                         if let Some(msg) = success_msg.read().clone() {
-                            div { class: "p-4 bg-[#101115] border border-zinc-800 rounded-xl space-y-2",
+                            div { id: "hc-sync-result", class: "p-4 bg-[#101115] border border-zinc-800 rounded-xl space-y-2",
                                 div { class: "flex items-center gap-2 text-emerald-400 font-bold text-sm",
                                     svg { class: "w-4 h-4", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2.5",
                                         path { d: "M22 11.08V12a10 10 0 1 1-5.93-9.14" }
@@ -1117,6 +1182,12 @@ pub fn AudioSyncModal(
                                     "Sync Applied Successfully!"
                                 }
                                 p { class: "text-xs text-zinc-300 break-all bg-zinc-900/80 p-2.5 rounded-lg border border-zinc-800", "{msg}" }
+                                button {
+                                    r#type: "button",
+                                    onclick: move |_| crate::state::show_item_in_folder(&saved_path.read()),
+                                    class: "px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded-lg font-medium text-xs border border-zinc-700 cursor-pointer",
+                                    "Open Folder"
+                                }
                             }
                         }
                     }
@@ -2169,6 +2240,7 @@ pub fn LoudnessModal(
     let mut lra          = use_signal(|| 11.0f64);
     let mut is_normalizing = use_signal(|| false);
     let mut status_msg   = use_signal(|| None::<String>);
+    let mut saved_path   = use_signal(String::new);
     let mut ln_error     = use_signal(|| None::<String>);
 
     let src_rate_for_loudnorm: u32 = metadata
@@ -2236,6 +2308,7 @@ pub fn LoudnessModal(
                 if let Ok(st) = c.wait().await {
                     if st.success() {
                         crate::media::command_log::complete_command(&tracked_id, Some(format!("Normalized file saved to {}", out_str)));
+                        saved_path.set(out_str.clone());
                         status_msg.set(Some(format!("Normalized file saved to {}", out_str)));
                     } else {
                         crate::media::command_log::fail_command(&tracked_id, "Audio normalization failed", None);
@@ -2386,20 +2459,27 @@ pub fn LoudnessModal(
                         }
                     }
 
-                    div { class: "p-4 bg-[#101115] border border-zinc-800 rounded-lg flex items-start gap-3 text-sm text-zinc-200 leading-relaxed",
-                        svg { class: "w-4 h-4 text-teal-400 shrink-0 mt-0.5", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2",
-                            circle { cx: "12", cy: "12", r: "10" }
-                            line { x1: "12", y1: "16", x2: "12", y2: "12" }
-                            line { x1: "12", y1: "8", x2: "12.01", y2: "8" }
+                    if let Some(msg) = status_msg.read().as_ref() {
+                        div { class: "p-4 bg-[#101115] border border-zinc-800 rounded-xl text-zinc-200 font-bold text-sm break-all", "{msg}" }
+                        button {
+                            r#type: "button",
+                            onclick: move |_| crate::state::show_item_in_folder(&saved_path.read()),
+                            class: "px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded-lg font-medium text-xs border border-zinc-700 cursor-pointer",
+                            "Open Folder"
                         }
-                        div { "Saves a normalized copy of the whole video next to the original, with \"_loudnorm\" added to its name. The video is copied as-is; only the audio is re-encoded." }
+                    } else {
+                        div { class: "p-4 bg-[#101115] border border-zinc-800 rounded-lg flex items-start gap-3 text-sm text-zinc-200 leading-relaxed",
+                            svg { class: "w-4 h-4 text-teal-400 shrink-0 mt-0.5", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2",
+                                circle { cx: "12", cy: "12", r: "10" }
+                                line { x1: "12", y1: "16", x2: "12", y2: "12" }
+                                line { x1: "12", y1: "8", x2: "12.01", y2: "8" }
+                            }
+                            div { "Saves a normalized copy of the whole video next to the original, with \"_loudnorm\" added to its name. The video is copied as-is; only the audio is re-encoded." }
+                        }
                     }
 
                     if let Some(err) = ln_error.read().as_ref() {
                         div { class: "p-3.5 bg-[#101115] border border-zinc-800 rounded-xl text-rose-300 text-xs", "{err}" }
-                    }
-                    if let Some(msg) = status_msg.read().as_ref() {
-                        div { class: "p-4 bg-[#101115] border border-zinc-800 rounded-xl text-zinc-200 font-bold text-sm", "{msg}" }
                     }
                 }
 
@@ -2509,5 +2589,27 @@ mod tests {
 
         assert!(args.contains(&"-shortest".to_string()));
         assert!(!args.contains(&"-t".to_string()));
+    }
+}
+
+#[cfg(test)]
+mod sync_error_tests {
+    use super::*;
+
+    #[test]
+    fn test_sync_errors_say_what_happened() {
+        for (output, title) in [
+            ("Stream map '' matches no streams.\nError parsing options for output file a.mp4.", "This video has no sound"),
+            ("[out#0/mp4 @ 0x1] Error writing trailer: No space left on device", "The disk is full"),
+            ("[out#0/mp4 @ 0x1] Error opening output C:\\a.mp4: Permission denied", "HybridCut can't save in this folder"),
+            ("[in#0 @ 0x1] Error opening input: Invalid data found when processing input", "This video is damaged or incomplete"),
+        ] {
+            let e = explain_sync_error(output, true);
+            assert_eq!(e.title, title);
+            assert!(!e.advice.is_empty() && e.output.is_empty());
+        }
+        assert_eq!(explain_sync_error("Error opening input: No such file or directory", false).title, "The video was moved or deleted");
+        let unknown = explain_sync_error("Something new", true);
+        assert_eq!(unknown.output, "Something new");
     }
 }

@@ -1812,7 +1812,8 @@ pub fn RemuxMergeModal(
     });
     let mut out_format = use_signal(|| "mp4".to_string());
     let mut is_merging = use_signal(|| false);
-    let mut success_msg = use_signal(|| None::<String>);
+    let mut saved_path = use_signal(|| None::<String>);
+    let mut success_label = use_signal(|| "Saved as");
     let mut error_msg = use_signal(|| None::<RemuxError>);
 
     let add_files = move |_| {
@@ -1839,7 +1840,7 @@ pub fn RemuxMergeModal(
         }
 
         is_merging.set(true);
-        success_msg.set(None);
+        saved_path.set(None);
         error_msg.set(None);
 
         let single = file_list.len() == 1;
@@ -1848,7 +1849,10 @@ pub fn RemuxMergeModal(
                 .await
                 .unwrap_or_else(|e| Err(e.to_string().into()));
             match result {
-                Ok(out) => success_msg.set(Some(format!("{} {}", if single { "Saved as" } else { "Merged into" }, out))),
+                Ok(out) => {
+                    success_label.set(if single { "Saved as" } else { "Merged into" });
+                    saved_path.set(Some(out));
+                }
                 Err(e) => error_msg.set(Some(e)),
             }
             is_merging.set(false);
@@ -1922,8 +1926,14 @@ pub fn RemuxMergeModal(
             },
             right_col: rsx! {
                 div { class: "flex flex-col h-full items-center justify-center text-center p-8 space-y-3",
-                    if let Some(msg) = success_msg.read().as_ref() {
-                        div { class: "text-emerald-400 font-semibold text-sm", "{msg}" }
+                    if let Some(saved) = saved_path.read().clone() {
+                        div { class: "text-emerald-400 font-semibold text-sm break-all", "{success_label} {saved}" }
+                        button {
+                            r#type: "button",
+                            onclick: move |_| crate::state::show_item_in_folder(&saved),
+                            class: "px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded-lg font-medium text-xs border border-zinc-700 cursor-pointer",
+                            "Open Folder"
+                        }
                     } else if let Some(err) = error_msg.read().as_ref() {
                         div { class: "w-full text-left space-y-4 select-text",
                             p { class: "text-sm font-semibold text-rose-300", "{err.title}" }
