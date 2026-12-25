@@ -7,7 +7,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
 use crate::state::{Segment, VideoMetadata};
-use crate::tools::modal::ToolModalShell;
+use crate::tools::modal::{ToolModalShell, ToolProgressBar};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct GifMakerResult {
@@ -1629,7 +1629,8 @@ fn explain_remux_error(output: &str, fmt: &str, works: &[&str]) -> RemuxError {
 /// frame rate, tracks). Each file is first re-saved into the same container with the same time units (files can count
 /// time differently, and the concat step copies timestamps without converting them, which stretched
 /// audio), then the parts are joined with every track kept. Returns the output path.
-fn remux_merge_files(files: &[String], fmt: &str) -> Result<String, RemuxError> {
+/// `on_progress` gets percent.
+fn remux_merge_files(files: &[String], fmt: &str, on_progress: &dyn Fn(f64)) -> Result<String, RemuxError> {
     let first = files.first().ok_or_else(|| "No files to merge.".to_string())?;
     if files.len() > 1 {
         match crate::media::cutter::check_append(first, &files[1..]) {
@@ -1641,7 +1642,15 @@ fn remux_merge_files(files: &[String], fmt: &str) -> Result<String, RemuxError> 
         }
     }
     let ffmpeg = crate::media::cutter::get_ffmpeg_path();
-    let run = |title: &str, args: &[String], out: Option<String>| -> Result<(), String> {
+    let lengths: Vec<f64> = files
+        .iter()
+        .map(|f| crate::media::probe::probe_video(f).map(|p| p.duration).unwrap_or(0.0))
+        .collect();
+    let length: f64 = lengths.iter().sum();
+    // Joining reads everything twice: once to prepare the parts, once to join them.
+    let work = if files.len() > 1 { length * 2.0 } else { length };
+    // `done`: seconds of video finished by the commands before this one.
+    let run = |title: &str, args: &[String], out: Option<String>, done: f64| -> Result<(), String> {
         let mut args = args.to_vec();
         if let Some(o) = out.as_deref() {
             crate::media::cutter::prepare_output_args(&mut args, o);
@@ -1654,10 +1663,33 @@ fn remux_merge_files(files: &[String], fmt: &str) -> Result<String, RemuxError> 
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x08000000);
         }
-        match cmd.args(args).output() {
-            Ok(o) => {
-                let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
-                if o.status.success() && !is_unusable_ts(&err) {
+        cmd.args(["-nostdin", "-progress", "pipe:1"]).args(args);
+        cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+        let result = cmd.spawn().and_then(|mut child| {
+            // Read both at once: FFmpeg stops when one of them is full.
+            let errors = child.stderr.take().map(|mut e| {
+                std::thread::spawn(move || {
+                    let mut text = Vec::new();
+                    let _ = std::io::Read::read_to_end(&mut e, &mut text);
+                    text
+                })
+            });
+            if let Some(stdout) = child.stdout.take() {
+                for line in std::io::BufRead::lines(std::io::BufReader::new(stdout)).map_while(Result::ok) {
+                    if let Some(us) = line.strip_prefix("out_time_us=").and_then(|v| v.trim().parse::<f64>().ok()) {
+                        if work > 0.0 {
+                            on_progress(((done + us / 1_000_000.0) / work * 100.0).clamp(0.0, 99.0));
+                        }
+                    }
+                }
+            }
+            let status = child.wait()?;
+            Ok((status, errors.and_then(|t| t.join().ok()).unwrap_or_default()))
+        });
+        match result {
+            Ok((status, errors)) => {
+                let err = String::from_utf8_lossy(&errors).trim().to_string();
+                if status.success() && !is_unusable_ts(&err) {
                     crate::media::command_log::complete_command(&id, None);
                     return Ok(());
                 }
@@ -1735,7 +1767,7 @@ fn remux_merge_files(files: &[String], fmt: &str) -> Result<String, RemuxError> 
         let out = crate::media::cutter::free_output_path(&dir, &format!("{}_remux", stem), fmt);
         let out_str = out.to_string_lossy().to_string();
         let args = remux_args(first, &out_str);
-        return match run("Remux", &args, Some(out_str.clone())) {
+        return match run("Remux", &args, Some(out_str.clone()), 0.0) {
             Ok(()) => Ok(out_str),
             Err(e) => {
                 // FFmpeg leaves an empty or unusable file behind.
@@ -1758,7 +1790,7 @@ fn remux_merge_files(files: &[String], fmt: &str) -> Result<String, RemuxError> 
         let part = tmp.join(format!("hybridcut_merge_{}_{}_{}.{}", std::process::id(), stamp, i, part_ext));
         let args = remux_args(f, &part.to_string_lossy());
         parts.push(part.clone());
-        if let Err(e) = run("Remux & Merge (Prepare Part)", &args, None) {
+        if let Err(e) = run("Remux & Merge (Prepare Part)", &args, None, lengths[..i].iter().sum()) {
             cleanup(&parts, None);
             let mut error = explain(f, e);
             error.title = format!("{}: {}", std::path::Path::new(f).file_name().and_then(|n| n.to_str()).unwrap_or(f), error.title);
@@ -1787,7 +1819,7 @@ fn remux_merge_files(files: &[String], fmt: &str) -> Result<String, RemuxError> 
         "-c".into(), "copy".into(),
         out_str.clone(),
     ];
-    let res = run(&format!("Remux & Merge ({} files)", files.len()), &args, Some(out_str.clone()));
+    let res = run(&format!("Remux & Merge ({} files)", files.len()), &args, Some(out_str.clone()), length);
     cleanup(&parts, Some(&list));
     match res {
         Ok(()) => Ok(out_str),
@@ -1814,6 +1846,7 @@ pub fn RemuxMergeModal(
     let mut is_merging = use_signal(|| false);
     let mut saved_path = use_signal(|| None::<String>);
     let mut success_label = use_signal(|| "Saved as");
+    let mut progress = use_signal(|| 0.0f64);
     let mut error_msg = use_signal(|| None::<RemuxError>);
 
     let add_files = move |_| {
@@ -1840,14 +1873,23 @@ pub fn RemuxMergeModal(
         }
 
         is_merging.set(true);
+        progress.set(0.0);
         saved_path.set(None);
         error_msg.set(None);
 
         let single = file_list.len() == 1;
         spawn(async move {
-            let result = tokio::task::spawn_blocking(move || remux_merge_files(&file_list, &fmt))
-                .await
-                .unwrap_or_else(|e| Err(e.to_string().into()));
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<f64>();
+            let job = tokio::task::spawn_blocking(move || {
+                remux_merge_files(&file_list, &fmt, &|p| {
+                    let _ = tx.send(p);
+                })
+            });
+            // Ends when the job is done and drops its sender.
+            while let Some(p) = rx.recv().await {
+                progress.set(p);
+            }
+            let result = job.await.unwrap_or_else(|e| Err(e.to_string().into()));
             match result {
                 Ok(out) => {
                     success_label.set(if single { "Saved as" } else { "Merged into" });
@@ -1859,24 +1901,20 @@ pub fn RemuxMergeModal(
         });
     };
     let single = files.read().len() <= 1;
+    let progress_label = match (*progress.read() >= 99.0, single) {
+        (true, _) => "Finishing",
+        (false, true) => "Remuxing",
+        (false, false) => "Merging",
+    };
     rsx! {
         ToolModalShell {
             title: "Remux & Merge".to_string(),
             subtitle: "Change a video's container, or join several videos, without re-encoding".to_string(),
-            icon: rsx! {
-                svg { class: "w-5 h-5 text-indigo-300", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2",
-                    polyline { points: "16 3 21 3 21 8" }
-                    line { x1: "4", y1: "20", x2: "21", y2: "3" }
-                    polyline { points: "21 16 21 21 16 21" }
-                    line { x1: "15", y1: "15", x2: "21", y2: "21" }
-                    line { x1: "4", y1: "4", x2: "9", y2: "9" }
-                }
-            },
             on_close: on_close,
-            left_col: rsx! {
-                div { class: "space-y-6",
+            body: rsx! {
+                div { class: "space-y-2",
                     div { class: "flex items-center justify-between",
-                        label { class: "text-xs font-semibold text-zinc-400", "Input Files ({files.read().len()})" },
+                        label { class: "text-sm font-semibold text-zinc-100", if single { "Video" } else { "Videos ({files.read().len()})" } }
                         button {
                             r#type: "button",
                             onclick: add_files,
@@ -1884,13 +1922,16 @@ pub fn RemuxMergeModal(
                             "+ Add Files"
                         }
                     }
-
-                    div { class: "space-y-2 max-h-60 overflow-y-auto divide-y divide-zinc-800/80 border border-zinc-800 rounded-lg p-2 bg-[#101115]",
+                    div { class: "max-h-64 overflow-y-auto divide-y divide-zinc-800/80 border border-zinc-800 rounded-lg px-3 bg-[#101115]",
                         for (idx, f) in files.read().iter().enumerate() {
-                            div { key: "{idx}", class: "flex items-center justify-between py-2 px-1 text-xs text-zinc-300 truncate",
-                                span { class: "truncate flex-1 mr-2", "{idx + 1}. {f}" }
+                            div { key: "{idx}", class: "flex items-center justify-between gap-2 py-2.5 text-sm text-zinc-200",
+                                span { class: "truncate min-w-0 flex-1", title: "{f}",
+                                    if !single { "{idx + 1}. " }
+                                    {Path::new(f).file_name().and_then(|n| n.to_str()).unwrap_or(f).to_string()}
+                                }
                                 button {
                                     r#type: "button",
+                                    title: "Remove",
                                     onclick: move |_| {
                                         let mut l = files.read().clone();
                                         if idx < l.len() {
@@ -1898,44 +1939,60 @@ pub fn RemuxMergeModal(
                                             files.set(l);
                                         }
                                     },
-                                    class: "text-rose-400 hover:text-rose-300 p-1 cursor-pointer",
+                                    class: "text-zinc-500 hover:text-rose-300 p-1 cursor-pointer shrink-0",
                                     "\u{2715}"
                                 }
                             }
                         }
+                        if files.read().is_empty() {
+                            p { class: "py-2.5 text-sm text-zinc-500", "No video added" }
+                        }
                     }
+                }
 
-                    div { class: "space-y-2 pt-2 border-t border-zinc-800",
-                        label { class: "text-xs font-semibold text-zinc-400", "Container" }
-                        div { class: "grid grid-cols-4 gap-2",
-                            for fmt in ["mp4", "mkv", "mov", "ts"] {
-                                button {
-                                    r#type: "button",
-                                    onclick: move |_| out_format.set(fmt.to_string()),
-                                    class: if *out_format.read() == fmt {
-                                        "px-2.5 py-1.5 rounded-md border border-zinc-600 bg-zinc-800 text-zinc-100 text-xs font-semibold"
-                                    } else {
-                                        "px-2.5 py-1.5 rounded-md border border-zinc-800 text-zinc-400 bg-[#101115] text-xs"
-                                    },
-                                    ".{fmt}"
-                                }
+                div { class: "space-y-2",
+                    label { class: "text-sm font-semibold text-zinc-100", "Container" }
+                    div { class: "grid grid-cols-4 gap-2",
+                        for fmt in ["mp4", "mkv", "mov", "ts"] {
+                            button {
+                                r#type: "button",
+                                onclick: move |_| out_format.set(fmt.to_string()),
+                                class: if *out_format.read() == fmt {
+                                    "px-2.5 py-2 rounded-md border border-zinc-600 bg-zinc-800 text-zinc-100 text-sm font-semibold cursor-pointer"
+                                } else {
+                                    "px-2.5 py-2 rounded-md border border-zinc-800 text-zinc-400 bg-[#101115] text-sm cursor-pointer"
+                                },
+                                ".{fmt}"
                             }
                         }
                     }
                 }
-            },
-            right_col: rsx! {
-                div { class: "flex flex-col h-full items-center justify-center text-center p-8 space-y-3",
-                    if let Some(saved) = saved_path.read().clone() {
-                        div { class: "text-emerald-400 font-semibold text-sm break-all", "{success_label} {saved}" }
-                        button {
-                            r#type: "button",
-                            onclick: move |_| crate::state::show_item_in_folder(&saved),
-                            class: "px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded-lg font-medium text-xs border border-zinc-700 cursor-pointer",
-                            "Open Folder"
+
+                // Same height for the hint, the progress and the result, so the window does not jump.
+                div { style: "min-height: 80px;",
+                    if *is_merging.read() {
+                        ToolProgressBar {
+                            progress: *progress.read(),
+                            label: "{progress_label}",
+                            detail: None,
+                        }
+                    } else if let Some(saved) = saved_path.read().clone() {
+                        div { class: "flex items-center justify-between gap-3 p-4 bg-[#101115] border border-zinc-800 rounded-lg",
+                            div { class: "min-w-0",
+                                p { class: "text-xs font-semibold text-emerald-400", "{success_label}" }
+                                p { class: "text-sm text-zinc-200 truncate mt-0.5", title: "{saved}",
+                                    {Path::new(&saved).file_name().and_then(|n| n.to_str()).unwrap_or(&saved).to_string()}
+                                }
+                            }
+                            button {
+                                r#type: "button",
+                                onclick: move |_| crate::state::show_item_in_folder(&saved),
+                                class: "px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded-lg font-medium text-xs border border-zinc-700 cursor-pointer shrink-0",
+                                "Open Folder"
+                            }
                         }
                     } else if let Some(err) = error_msg.read().as_ref() {
-                        div { class: "w-full text-left space-y-4 select-text",
+                        div { class: "space-y-3 select-text p-4 bg-[#101115] border border-zinc-800 rounded-lg",
                             p { class: "text-sm font-semibold text-rose-300", "{err.title}" }
                             if let Some(advice) = err.advice.as_ref() {
                                 div { class: "space-y-1",
@@ -1946,34 +2003,29 @@ pub fn RemuxMergeModal(
                             if !err.output.is_empty() {
                                 div { class: "space-y-1",
                                     p { class: "text-xs font-semibold text-zinc-400", "FFmpeg output" }
-                                    div { class: "max-h-48 overflow-y-auto bg-[#101115] border border-zinc-800 rounded-md p-3 font-mono text-[11px] leading-relaxed text-zinc-300 whitespace-pre-wrap break-words", "{err.output}" }
+                                    div { class: "max-h-48 overflow-y-auto border border-zinc-800 rounded-md p-3 font-mono text-[11px] leading-relaxed text-zinc-300 whitespace-pre-wrap break-words", "{err.output}" }
                                 }
                             }
                         }
+                    } else if single {
+                        p { class: "text-xs leading-relaxed text-zinc-500", "Saves a copy next to the original. Add more files to join them into one video." }
                     } else {
-                        if single {
-                            p { class: "text-sm text-zinc-300", "Saves the video in the chosen container" }
-                            p { class: "text-xs text-zinc-500", "Add more files to join them into one video instead." }
-                        } else {
-                            p { class: "text-sm text-zinc-300", "Joins the files into one video, in this order" }
-                            p { class: "text-xs text-zinc-500", "The files must have the same codec, size and frame rate." }
-                        }
+                        p { class: "text-xs leading-relaxed text-zinc-500", "Joins the files into one video, in this order. They must have the same codec, size and frame rate." }
                     }
                 }
             },
-            footer_left: None,
-            footer_right: rsx! {
+            footer: rsx! {
                 button {
                     r#type: "button",
                     onclick: move |_| on_close.call(()),
-                    class: "px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded-lg font-medium text-xs border border-zinc-700 cursor-pointer",
+                    class: "px-4 py-2 text-sm font-semibold text-zinc-400 hover:text-white hover:bg-zinc-800 rounded-md transition cursor-pointer",
                     "Close"
                 }
                 button {
                     r#type: "button",
                     disabled: *is_merging.read() || files.read().is_empty(),
                     onclick: start_merge,
-                    class: "px-5 py-2 bg-[#e2ff22] hover:bg-[#a7cb12] text-black rounded-lg font-bold text-xs transition cursor-pointer disabled:opacity-40",
+                    class: "px-5 py-2 bg-[#e2ff22] hover:bg-[#a7cb12] text-black rounded-md text-sm font-bold transition cursor-pointer disabled:opacity-40",
                     if *is_merging.read() {
                         if single { "Remuxing..." } else { "Merging..." }
                     } else if single {

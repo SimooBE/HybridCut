@@ -4,20 +4,16 @@ use dioxus::prelude::*;
 pub fn ToolModalShell(
     title: String,
     subtitle: String,
-    icon: Element,
     on_close: EventHandler<()>,
-    left_col: Element,
-    right_col: Element,
-    footer_left: Option<Element>,
-    footer_right: Option<Element>,
+    body: Element,
+    footer: Element,
 ) -> Element {
-    let _ = icon;
     rsx! {
         div {
             class: "fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 select-none",
             onclick: move |_| on_close.call(()),
             div {
-                class: "bg-[#18191d] border border-zinc-700/80 rounded-xl max-w-5xl w-full shadow-2xl overflow-hidden flex flex-col h-[780px] max-h-[94vh]",
+                class: "bg-[#18191d] border border-zinc-700/80 rounded-xl max-w-2xl w-full shadow-2xl overflow-hidden flex flex-col max-h-[90vh]",
                 onclick: move |e| e.stop_propagation(),
 
                 div { class: "px-6 py-4 border-b border-zinc-800 flex items-center justify-between shrink-0 bg-[#16171d]",
@@ -36,35 +32,9 @@ pub fn ToolModalShell(
                     }
                 }
 
-                div { class: "grid grid-cols-1 md:grid-cols-[0.85fr_1.15fr] flex-1 min-h-0 overflow-hidden",
-                    section { class: "p-6 border-b md:border-b-0 md:border-r border-zinc-800 bg-[#15161a] overflow-y-auto space-y-6",
-                        {left_col}
-                    }
+                div { class: "p-6 space-y-6 overflow-y-auto flex-1 min-h-0", {body} }
 
-                    section { class: "p-6 flex flex-col h-full min-h-0 bg-[#18191d] overflow-y-auto",
-                        {right_col}
-                    }
-                }
-
-                div { class: "px-6 py-4 border-t border-zinc-800 flex items-center justify-between shrink-0 bg-[#16171d]",
-                    div { class: "flex items-center gap-2",
-                        if let Some(fl) = footer_left {
-                            {fl}
-                        }
-                    }
-                    div { class: "flex items-center gap-2.5",
-                        if let Some(fr) = footer_right {
-                            {fr}
-                        } else {
-                            button {
-                                r#type: "button",
-                                class: "px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded-lg font-medium text-xs transition-colors cursor-pointer border border-zinc-700",
-                                onclick: move |_| on_close.call(()),
-                                "Close"
-                            }
-                        }
-                    }
-                }
+                div { class: "px-6 py-4 border-t border-zinc-800 flex items-center justify-end gap-3 shrink-0 bg-[#16171d]", {footer} }
             }
         }
     }
