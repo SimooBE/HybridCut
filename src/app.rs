@@ -1602,7 +1602,7 @@ pub fn App() -> Element {
     // installed on the next start. Off: the update dialog asks.
     use_hook(move || {
         spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             let Ok(Ok(Some(info))) = tokio::task::spawn_blocking(crate::updater::check_for_update).await else {
                 return;
             };
