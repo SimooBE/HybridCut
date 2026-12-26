@@ -61,7 +61,7 @@ fn format_duration(seconds: f64) -> String {
     format!("{:02}:{:02}:{:02}", h, m, s)
 }
 
-fn format_file_size(bytes: u64) -> String {
+pub fn format_file_size(bytes: u64) -> String {
     if bytes == 0 {
         return "0 MB".to_string();
     }

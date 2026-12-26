@@ -2,7 +2,7 @@
 
 A clip is a part of the video you want to keep. This page shows what you can do with your clips before you export them.
 
-**I want to:** [Edit one clip](#edit-one-clip) · [Select several clips](#select-several-clips) · [Change the order](#change-the-order) · [Cut a long video into pieces](#cut-a-long-video-into-pieces) · [Keep what I left out](#keep-what-i-left-out) · [Repeat a clip](#repeat-a-clip) · [Add clips from a list of times](#add-clips-from-a-list-of-times) · [Check the result](#check-the-result)
+**I want to:** [Edit one clip](#edit-one-clip) · [Select several clips](#select-several-clips) · [Change the order](#change-the-order) · [Cut a long video into pieces](#cut-a-long-video-into-pieces) · [Keep what I left out](#keep-what-i-left-out) · [Repeat a clip](#repeat-a-clip) · [Make a clip faster or slower](#make-a-clip-faster-or-slower) · [Add clips from a list of times](#add-clips-from-a-list-of-times) · [Check the result](#check-the-result)
 
 ## Edit one clip
 
@@ -76,6 +76,18 @@ Sometimes it is easier to mark what you *don't* want, such as the ads in a recor
 3. Click **Apply**.
 
 **3 times** means the clip plays three times in total. If you choose a length instead, the clip keeps repeating until that much time is added.
+
+## Make a clip faster or slower
+
+1. Click the speed icon on the clip, next to the sound icon.
+2. Pick a speed, or type your own from 0.1 to 10, and click **OK**.
+
+The card then shows the speed and the new length. Voices keep their normal pitch, and the player plays the clip at its new speed. Pick **Normal** to undo it.
+
+Switch on **Apply to all clips** to give every clip the same speed.
+
+> [!NOTE]
+> A clip with another speed needs [Full re-encode](export-modes.md#full-re-encode). HybridCut chooses it for you.
 
 ## Add clips from a list of times
 

@@ -1,5 +1,5 @@
 use crate::components::export_panel::{reencode_reasons_for, webm_conflict_for};
-use crate::state::{ExportSettings, Preset, VideoMetadata};
+use crate::state::{Segment, ExportSettings, Preset, VideoMetadata};
 use dioxus::prelude::*;
 use std::path::Path;
 
@@ -59,6 +59,7 @@ fn output_folder(meta: &VideoMetadata, settings: &ExportSettings, default_export
 
 #[component]
 pub fn QuickExport(
+    segments: Vec<Segment>,
     metadata: Option<VideoMetadata>,
     settings: ExportSettings,
     crop_mode: String,
@@ -98,7 +99,7 @@ pub fn QuickExport(
     let mut webm_conflict = false;
     if let Some(ref p) = chosen {
         let mut s = apply_preset_encoding(&settings, &p.settings);
-        let reasons = reencode_reasons_for(&meta, &s, &crop_mode);
+        let reasons = reencode_reasons_for(&meta, &s, &crop_mode, &segments);
         if !reasons.is_empty() && s.mode != "accurate" {
             s.mode = "accurate".to_string();
             if s.audio_action == "copy" {

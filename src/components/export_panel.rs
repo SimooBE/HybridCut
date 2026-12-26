@@ -209,8 +209,19 @@ pub fn resolve_clip_output_name(
     resolve_output_name(pattern, source_file, seg_idx, total_segs, range)
 }
 
-pub fn reencode_reasons_for(meta: &VideoMetadata, settings: &ExportSettings, crop_mode: &str) -> Vec<String> {
+pub fn reencode_reasons_for(
+    meta: &VideoMetadata,
+    settings: &ExportSettings,
+    crop_mode: &str,
+    segments: &[Segment],
+) -> Vec<String> {
     let mut reencode_reasons = Vec::new();
+    let mut speeds: Vec<String> =
+        segments.iter().filter(|s| s.has_speed()).map(|s| format!("{}x", crate::state::speed_text(s.rate()))).collect();
+    speeds.dedup();
+    if !speeds.is_empty() && settings.multi_cut_mode != "chapters" {
+        reencode_reasons.push(if speeds.len() == 1 { format!("Speed ({})", speeds[0]) } else { "Speed".to_string() });
+    }
     if settings.flip != "none" && !settings.flip.is_empty() {
         let flip_label = if settings.flip == "horizontal" || settings.flip == "hflip" {
             "Horizontal"
@@ -362,7 +373,7 @@ pub fn ExportModal(
         }
     }));
 
-    let reencode_reasons = reencode_reasons_for(&meta, &settings, &crop_mode);
+    let reencode_reasons = reencode_reasons_for(&meta, &settings, &crop_mode, active_segments);
     let is_reencode_required = !reencode_reasons.is_empty();
     let reencode_verb = if reencode_reasons.len() == 1 {
         "requires"
@@ -654,7 +665,7 @@ pub fn ExportModal(
             let total_cut_secs: f64 = if active_segments.is_empty() {
                 meta.duration
             } else {
-                active_segments.iter().map(|s| (s.end - s.start).max(0.0)).sum::<f64>()
+                active_segments.iter().map(|s| s.output_duration()).sum::<f64>()
             };
             let est_bytes =
                 ((total_cut_secs / meta.duration).clamp(0.0, 1.0) * meta.file_size as f64).round() as u64;
@@ -1132,9 +1143,9 @@ pub fn ExportModal(
                                             let eff_dur: f64 = if active_segments.is_empty() {
                                                 meta.duration.max(0.5)
                                             } else if settings.multi_cut_mode == "merge" || settings.multi_cut_mode == "separate_merge" {
-                                                active_segments.iter().map(|seg| (seg.end - seg.start).max(0.0)).sum::<f64>().max(0.5)
+                                                active_segments.iter().map(|seg| seg.output_duration()).sum::<f64>().max(0.5)
                                             } else {
-                                                active_segments.iter().map(|seg| (seg.end - seg.start).max(0.0)).fold(0.0f64, f64::max).max(0.5)
+                                                active_segments.iter().map(|seg| seg.output_duration()).fold(0.0f64, f64::max).max(0.5)
                                             };
                                             let eff_audio_kbps = if settings.audio_action == "mute" || !meta.has_audio {
                                                 0.0

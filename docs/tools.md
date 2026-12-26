@@ -19,6 +19,7 @@ HybridCut can do more than cut. This page helps you find the right tool, and tel
 | I only need the sound | [Extract Audio](#extract-audio) |
 | I want a GIF | [Export as GIF/WebP](#export-as-gifwebp) |
 | Wrong file type, or several files | [Remux & Merge](#remux--merge) |
+| The file is too big | [Compress Video](#compress-video) |
 | Add subtitles or chapters | [Combine Tracks](#combine-tracks) |
 
 <br clear="right">
@@ -156,6 +157,20 @@ Short clips work best. If the file is too big, choose a smaller width, fewer fra
 
 - **Remux each video** saves a separate copy of each one. They don't have to match.
 - **Merge into one video** joins them, in the order of the list. They need the same codec, size and frame rate. If they don't match, use **File > Append Video**, which can re-encode them.
+
+### Compress Video
+
+Makes smaller copies of one or many videos. Click **Add Files**, choose a format, and click **Compress**. The list shows the old and the new size.
+
+| Format | What you get |
+| :--- | :--- |
+| **H.264** | Best compatibility. Works on almost any device |
+| **H.265** | Smaller file. Older devices may not play it |
+| **AV1** | Smallest file. Only newer devices can play it |
+
+HybridCut picks the quality from the size of the picture, and uses your graphics card if it can. The new file is an MP4 with all sound tracks. Text subtitles are kept, picture subtitles are left out.
+
+Some videos hardly get smaller because they are already well compressed. HybridCut tells you, so you can keep the original.
 
 ### Combine Tracks
 

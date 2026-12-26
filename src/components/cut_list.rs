@@ -32,11 +32,15 @@ fn CutCard(
     on_update_name: EventHandler<(String, String)>,
     on_update_color: EventHandler<(String, String)>,
     on_toggle_audio_muted: EventHandler<String>,
+    on_set_speed: EventHandler<(Option<String>, f64)>,
+    mut speed_segment_id: Signal<Option<String>>,
     on_extend_segment: EventHandler<(String, f64)>,
     on_toggle_extending: EventHandler<String>,
 ) -> Element {
     let seg_id = seg.id.clone();
-    let duration = timeline_pos.duration;
+    let _ = &timeline_pos;
+    let duration = seg.output_duration();
+    let is_speed_open = speed_segment_id.read().as_deref() == Some(&seg_id);
     let clip_frames = if duration > 0.0 {
         ((duration * safe_fps).round() as i64).max(1)
     } else {
@@ -383,6 +387,37 @@ fn CutCard(
                         }
                     }
 
+                    button {
+                        r#type: "button",
+                        title: "Change speed",
+                        class: if seg.has_speed() || is_speed_open {
+                            "p-0.5 rounded transition cursor-pointer text-teal-400 hover:bg-zinc-800"
+                        } else {
+                            "p-0.5 rounded transition cursor-pointer text-zinc-500 hover:text-zinc-300 hover:bg-zinc-800"
+                        },
+                        onclick: {
+                            let s_id = seg_id.clone();
+                            move |e: MouseEvent| {
+                                e.stop_propagation();
+                                speed_segment_id.set(if is_speed_open { None } else { Some(s_id.clone()) });
+                            }
+                        },
+                        ondoubleclick: move |e: MouseEvent| e.stop_propagation(),
+                        if seg.has_speed() {
+                            span { class: "block text-[11px] font-bold tabular-nums", "{crate::state::speed_text(seg.rate())}x" }
+                        } else {
+                            svg {
+                                class: "w-4 h-4",
+                                view_box: "0 0 24 24",
+                                fill: "none",
+                                stroke: "currentColor",
+                                stroke_width: "2",
+                                path { d: "M4.9 19.1a10 10 0 1 1 14.2 0" }
+                                path { d: "M12 12l4-4" }
+                            }
+                        }
+                    }
+
                     if can_delete {
                         button {
                             r#type: "button",
@@ -418,6 +453,21 @@ fn CutCard(
                 div { class: "text-right",
                     span { class: "block text-[11px] font-semibold text-zinc-400 uppercase tracking-wider", "Out" }
                     span { class: "block text-sm font-semibold text-zinc-100 mt-0.5 tabular-nums", "{out_str}" }
+                }
+            }
+
+            if is_speed_open {
+                crate::components::clip_speed::ClipSpeedBox {
+                    seg: seg.clone(),
+                    several_clips: can_delete,
+                    on_apply: {
+                        let s_id = seg_id.clone();
+                        move |(speed, all_clips): (f64, bool)| {
+                            on_set_speed.call((if all_clips { None } else { Some(s_id.clone()) }, speed));
+                            speed_segment_id.set(None);
+                        }
+                    },
+                    on_close: move |_| speed_segment_id.set(None),
                 }
             }
 
@@ -592,6 +642,8 @@ pub fn CutList(
     #[props(default)]
     on_toggle_audio_muted: EventHandler<String>,
     #[props(default)]
+    on_set_speed: EventHandler<(Option<String>, f64)>,
+    #[props(default)]
     on_extend_segment: EventHandler<(String, f64)>,
     #[props(default)]
     on_play_segment: EventHandler<String>,
@@ -601,7 +653,7 @@ pub fn CutList(
 ) -> Element {
     let safe_fps = if fps <= 0.0 { 30.0 } else { fps };
     let _ = (&on_save_project, is_dirty);
-    let total_duration: f64 = segments.iter().map(|s| (s.end - s.start).max(0.0)).sum();
+    let total_duration: f64 = segments.iter().map(|s| s.output_duration()).sum();
     let total_duration_str = format_timecode(total_duration, false);
 
     let is_reordered = is_clip_order_changed(&segments);
@@ -609,6 +661,7 @@ pub fn CutList(
 
     let mut is_paste_modal_open = use_signal(|| false);
     let mut color_picker_segment_id = use_signal(|| Option::<String>::None);
+    let speed_segment_id = use_signal(|| Option::<String>::None);
     let mut extension_segment_id = use_signal(|| Option::<String>::None);
     let mut extension_amount = use_signal(|| "5".to_string());
     let mut extension_unit = use_signal(|| "seconds".to_string());
@@ -784,6 +837,8 @@ pub fn CutList(
                                 on_update_name: on_update_name,
                                 on_update_color: on_update_color,
                                 on_toggle_audio_muted: on_toggle_audio_muted,
+                                on_set_speed: on_set_speed,
+                                speed_segment_id: speed_segment_id,
                                 on_extend_segment: on_extend_segment,
                                 on_toggle_extending: move |id: String| {
                                     let cur = extension_segment_id.read().clone();

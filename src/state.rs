@@ -170,6 +170,19 @@ pub struct Segment {
     pub loop_end: Option<f64>,
     #[serde(default, alias = "audioMuted")]
     pub audio_muted: bool,
+    #[serde(default = "normal_speed")]
+    pub speed: f64,
+}
+
+pub const SLOWEST_CLIP: f64 = 0.1;
+pub const FASTEST_CLIP: f64 = 10.0;
+
+fn normal_speed() -> f64 {
+    1.0
+}
+
+pub fn speed_text(speed: f64) -> String {
+    format!("{speed:.3}").trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
 impl Segment {
@@ -183,12 +196,25 @@ impl Segment {
             loop_start: None,
             loop_end: None,
             audio_muted: false,
+            speed: 1.0,
         }
     }
 
     #[allow(dead_code)]
     pub fn duration(&self) -> f64 {
         (self.end - self.start).max(0.0)
+    }
+
+    pub fn rate(&self) -> f64 {
+        if self.speed.is_finite() && self.speed > 0.0 { self.speed.clamp(SLOWEST_CLIP, FASTEST_CLIP) } else { 1.0 }
+    }
+
+    pub fn has_speed(&self) -> bool {
+        (self.rate() - 1.0).abs() > 0.0005
+    }
+
+    pub fn output_duration(&self) -> f64 {
+        (self.end - self.start).max(0.0) / self.rate()
     }
 }
 
@@ -995,6 +1021,7 @@ pub enum ModalType {
     PasteRanges,
     ExportClipList,
     BatchProcess,
+    Compress,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1596,6 +1623,16 @@ pub fn save_settings(settings: &AppSettings) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_projects_open_at_normal_speed() {
+        let mut clip: Segment = serde_json::from_str(r#"{"start": 1.0, "end": 9.0}"#).unwrap();
+        assert!(!clip.has_speed());
+        assert_eq!(clip.output_duration(), 8.0);
+        clip.speed = 2.0;
+        assert_eq!(clip.output_duration(), 4.0);
+        assert_eq!((speed_text(1.25), speed_text(2.0)), ("1.25".to_string(), "2".to_string()));
+    }
 
     #[test]
     fn test_camelcase_hcut_deserialization_and_normalization() {

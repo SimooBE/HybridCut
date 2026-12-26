@@ -1,4 +1,5 @@
 pub mod audio_track;
+pub mod compress;
 pub mod detection;
 pub mod extract_audio;
 pub mod extract_tracks;

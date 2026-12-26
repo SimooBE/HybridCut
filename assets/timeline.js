@@ -202,7 +202,30 @@
         },
 
         onPlaybackRateChanged(rate) {
-            const safeRate = (typeof rate === 'number' && isFinite(rate) && rate > 0) ? rate : 1.0;
+            this._userRate = (typeof rate === 'number' && isFinite(rate) && rate > 0) ? rate : 1.0;
+            this._applyRate(true);
+        },
+
+        setClipSpeeds(speeds) {
+            this._clipSpeeds = speeds || [];
+            this._applyRate(false);
+            if (this._clipSpeeds.length && !this._speedTimer) {
+                this._speedTimer = setInterval(() => {
+                    const v = document.getElementById('hybridcut-video');
+                    if (v && !v.paused && !v.seeking) this._applyRate(false);
+                    if (!this._clipSpeeds.length) {
+                        clearInterval(this._speedTimer);
+                        this._speedTimer = null;
+                    }
+                }, 40);
+            }
+        },
+
+        _applyRate(always) {
+            const t = this.getCurrentTime() || 0;
+            const clip = (this._clipSpeeds || []).find((c) => t >= c[0] - 0.001 && t < c[1] - 0.001);
+            const safeRate = Math.max(0.0625, Math.min(16, (this._userRate || 1.0) * (clip ? clip[2] : 1.0)));
+            if (!always && Math.abs(safeRate - (this._playbackRate || 1.0)) < 0.001) return;
             this._playbackRate = safeRate;
             const v = document.getElementById('hybridcut-video');
             if (!v) return;

@@ -898,6 +898,13 @@ pub fn Header(
 
                             button {
                                 r#type: "button",
+                                class: "w-full flex items-center px-3.5 py-2 hover:bg-teal-500/15 hover:text-teal-200 text-left transition cursor-pointer",
+                                onclick: move |_| open_tool(crate::state::ModalType::Compress),
+                                span { "Compress Video..." }
+                            }
+
+                            button {
+                                r#type: "button",
                                 disabled: !has_file,
                                 class: "w-full flex items-center justify-between px-3.5 py-2 hover:bg-teal-500/15 hover:text-teal-200 disabled:opacity-40 text-left transition cursor-pointer",
                                 onclick: move |_| open_tool(crate::state::ModalType::SceneDetect),

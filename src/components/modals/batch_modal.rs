@@ -3,7 +3,7 @@ use crate::state::{ExportSettings, Segment, StreamMetadata, VideoMetadata};
 use crate::tools::modal::{options, Row};
 use dioxus::prelude::*;
 
-const VIDEO_EXTS: [&str; 16] = [
+pub const VIDEO_EXTS: [&str; 16] = [
     "mp4", "mkv", "mov", "m4v", "avi", "ts", "m2ts", "mts", "webm", "wmv", "flv", "mpg", "mpeg", "vob", "3gp", "mxf",
 ];
 

@@ -1775,6 +1775,34 @@ fn first_input_video_codec(args: &[String]) -> Option<String> {
     if codec.is_empty() { None } else { Some(codec) }
 }
 
+fn subtitles_end_with_clip(length: f64) -> String {
+    format!("noise=drop='lt(pts*tb\\,-0.002)',setts=ts=max(TS\\,0):duration=if(gt(TS+DURATION\\,{length:.3}/TB)\\,max({length:.3}/TB-TS\\,1)\\,DURATION)")
+}
+
+fn frame_rate_text(fps: f64) -> String {
+    for whole in [24.0, 30.0, 48.0, 60.0, 120.0] {
+        if (fps - whole * 1000.0 / 1001.0).abs() < 0.005 {
+            return format!("{}000/1001", whole as u32);
+        }
+    }
+    crate::state::speed_text(if fps.is_finite() && fps > 0.0 { fps } else { 30.0 })
+}
+
+fn tempo_filter(speed: f64) -> String {
+    let mut left = speed;
+    let mut steps = Vec::new();
+    while left > 2.0 {
+        steps.push("atempo=2".to_string());
+        left /= 2.0;
+    }
+    while left < 0.5 {
+        steps.push("atempo=0.5".to_string());
+        left /= 0.5;
+    }
+    steps.push(format!("atempo={left:.6}"));
+    steps.join(",")
+}
+
 fn clip_loop(seg: &crate::state::Segment, fps: f64) -> Option<(f64, f64)> {
     let loop_end = seg.loop_end?;
     let frame = 1.0 / fps.max(1.0);
@@ -2980,6 +3008,10 @@ where
     if find_black_borders(&mut settings, source_file, metadata) {
         settings.mode = "accurate".to_string();
     }
+    let any_speed = segments.iter().any(|s| s.has_speed());
+    if any_speed {
+        settings.mode = "accurate".to_string();
+    }
 
     let ffmpeg_bin = get_ffmpeg_path();
     let source_dir = {
@@ -3098,20 +3130,23 @@ where
 
     let total_cut_duration: f64 = segments
         .iter()
-        .map(|s| (s.end - s.start).max(0.0))
+        .map(|s| s.output_duration())
         .sum::<f64>()
         .max(0.001);
 
     let merge_mode = settings.multi_cut_mode == "merge" || settings.multi_cut_mode == "separate_merge";
-    let reencode_all_audio = merge_mode && segments.iter().any(|s| s.audio_muted);
+    let reencode_all_audio = merge_mode && segments.iter().any(|s| s.audio_muted || s.has_speed());
 
     let run_cut_segment = |start: f64,
                            end: f64,
                            cur_offset: f64,
                            target_path: &str,
-                           seg_muted: bool|
+                           seg_muted: bool,
+                           speed: f64|
      -> Result<(), String> {
         let seg_duration = (end - start).max(0.001);
+        let changed_speed = (speed - 1.0).abs() > 0.0005;
+        let out_duration = seg_duration / speed;
         let has_rotate = settings.rotate_deg != 0 && (settings.flip == "none" || settings.flip.is_empty());
         let has_flip = settings.flip == "horizontal"
             || settings.flip == "hflip"
@@ -3133,7 +3168,7 @@ where
             && (settings.audio_action == "copy" || settings.audio_action.is_empty())
             && audio_incompatible_with_container(metadata, ext, &chosen_audio_for_compat);
         let fallback_audio_codec = if ext.eq_ignore_ascii_case("webm") { "libopus" } else { "aac" };
-        let force_audio_encode = audio_kept && (seg_muted || reencode_all_audio || audio_needs_container_transcode);
+        let force_audio_encode = audio_kept && (seg_muted || changed_speed || reencode_all_audio || audio_needs_container_transcode);
         let has_audio_filter = repair_pan.is_some() || settings.normalize_audio || has_sync || force_audio_encode || has_audio_fade;
         let rotate_needs_reencode = has_rotate && matches!(ext.to_ascii_lowercase().as_str(), "mkv" | "webm" | "ts");
 
@@ -3238,6 +3273,9 @@ where
             args.push("-map".to_string());
             args.push("0:V?".to_string());
             args.extend(track_map_args(&settings, metadata, ext, Some(0), Some(0)));
+            if !export_subtitle_tracks(&settings, metadata, ext).is_empty() {
+                args.extend(["-bsf:s".to_string(), subtitles_end_with_clip(copy_duration)]);
+            }
 
             args.extend(vec![
                 "-map_chapters".to_string(),
@@ -3302,10 +3340,31 @@ where
 
             let mut args = vec!["-y".to_string(), "-hide_banner".to_string()];
             args.extend(input_seek(anchor));
+            if changed_speed {
+                args.extend(["-t".to_string(), format!("{:.3}", fine_offset + seg_duration + 0.5)]);
+            }
             args.extend(vec![
                 "-i".to_string(),
                 source_file.to_string(),
             ]);
+            let chapter_file = if changed_speed {
+                let moved: Vec<crate::state::ChapterMetadata> = metadata
+                    .chapters
+                    .iter()
+                    .map(|c| {
+                        let mut c = c.clone();
+                        c.start = (c.start - start) / speed;
+                        c.end = (c.end - start) / speed;
+                        c
+                    })
+                    .collect();
+                write_clip_chapters(&moved, 0.0, out_duration)
+            } else {
+                None
+            };
+            if let Some(cf) = chapter_file.as_ref() {
+                args.extend(["-f".to_string(), "ffmetadata".to_string(), "-i".to_string(), cf.to_string_lossy().to_string()]);
+            }
             let sound_tracks = metadata.streams.iter().filter(|st| st.codec_type == "audio").count();
             if timestamp_seek && export_audio_indices(&settings, metadata).len() < sound_tracks {
                 args.extend(
@@ -3313,14 +3372,30 @@ where
                         .map(String::from),
                 );
             }
-            args.extend(vec![
-                "-ss".to_string(),
-                format!("{:.6}", fine_offset),
-                "-t".to_string(),
-                format!("{:.6}", (seg_duration - 0.0005).max(0.0005)),
-                "-c:v".to_string(),
-                effective_encoder.clone(),
-            ]);
+            let last = fine_offset + (seg_duration - 0.0005).max(0.0005);
+            if changed_speed {
+                args.extend(["-map_chapters".to_string(), if chapter_file.is_some() { "1" } else { "-1" }.to_string()]);
+                if !export_subtitle_tracks(&settings, metadata, ext).is_empty() {
+                    args.extend([
+                        "-bsf:s".to_string(),
+                        format!(
+                            "noise=drop='lt(pts*tb\\,{fine_offset:.3})+gt(pts*tb\\,{last:.3})',setts=ts=(TS-{fine_offset:.3}/TB)/{speed}:duration=DURATION/{speed},{}",
+                            subtitles_end_with_clip(out_duration)
+                        ),
+                    ]);
+                }
+            } else {
+                args.extend([
+                    "-ss".to_string(),
+                    format!("{:.6}", fine_offset),
+                    "-t".to_string(),
+                    format!("{:.6}", (seg_duration - 0.0005).max(0.0005)),
+                ]);
+                if !export_subtitle_tracks(&settings, metadata, ext).is_empty() {
+                    args.extend(["-bsf:s".to_string(), subtitles_end_with_clip(seg_duration)]);
+                }
+            }
+            args.extend(["-c:v".to_string(), effective_encoder.clone()]);
             args.extend(encoder_preset_args(&effective_encoder, &settings.preset));
             args.push("-g".to_string());
             args.push(reencode_gop_frames(metadata.fps).to_string());
@@ -3336,7 +3411,7 @@ where
             }
 
             if settings.target_size_enabled && settings.target_size_mb > 0.0 {
-                let effective_dur = if merge_mode { total_cut_duration } else { seg_duration };
+                let effective_dur = if merge_mode { total_cut_duration } else { out_duration };
                 let eff_audio_kbps = if settings.audio_action == "mute" || !metadata.has_audio {
                     0.0
                 } else {
@@ -3369,7 +3444,12 @@ where
 
             let mut vf_filters: Vec<String> = Vec::new();
             let mut temp_lut_cleanup: Option<PathBuf> = None;
-            if start < 10.0 && shown_frame_time(source_file, start).is_some_and(|first| first > start + 0.001) {
+            if changed_speed {
+                vf_filters.push(format!(
+                    "trim=start={fine_offset:.6}:end={last:.6},setpts=(PTS-STARTPTS)/{speed},fps={}",
+                    frame_rate_text(metadata.fps)
+                ));
+            } else if start < 10.0 && shown_frame_time(source_file, start).is_some_and(|first| first > start + 0.001) {
                 vf_filters.push(format!("settb=AVTB,trim=end={:.6}", fine_offset + seg_duration - 0.0005));
             }
             vf_filters.extend(frame_filters(&settings, metadata));
@@ -3424,6 +3504,11 @@ where
                     settings.audio_bitrate.clone()
                 });
                 let mut af_filters: Vec<String> = Vec::new();
+                if changed_speed {
+                    af_filters.push(format!(
+                        "atrim=start={fine_offset:.6}:end={last:.6},asetpts=PTS-{fine_offset:.6}/TB,aresample=async=1:first_pts=0"
+                    ));
+                }
                 if let Some(pan) = repair_pan {
                     af_filters.push(pan.to_string());
                 }
@@ -3435,8 +3520,11 @@ where
                 if settings.normalize_audio {
                     af_filters.push(loudnorm_filter(settings.target_lufs, metadata));
                 }
+                if changed_speed {
+                    af_filters.push(tempo_filter(speed));
+                }
                 if has_audio_fade {
-                    if let Some(fade_f) = audio_edge_fade_filter(settings.audio_fade_ms, seg_duration) {
+                    if let Some(fade_f) = audio_edge_fade_filter(settings.audio_fade_ms, out_duration) {
                         af_filters.push(fade_f);
                     }
                 }
@@ -3460,11 +3548,11 @@ where
                 &args,
                 Some(target_path),
                 cur_offset,
-                seg_duration,
+                out_duration,
                 total_cut_duration,
                 &progress_cb,
             );
-            if let Some(p) = temp_lut_cleanup {
+            for p in temp_lut_cleanup.into_iter().chain(chapter_file) {
                 let _ = std::fs::remove_file(p);
             }
             return res;
@@ -3981,6 +4069,7 @@ where
                 }
                 if smart_subs {
                     mux_args.extend(track_map_args(&settings, metadata, &target_ext_lc, None, Some(2)));
+                    mux_args.extend(["-bsf:s".to_string(), subtitles_end_with_clip(seg_duration)]);
                 }
                 if target_is_mp4_family {
                     if is_hevc {
@@ -4029,6 +4118,7 @@ where
                 ]);
                 if smart_subs {
                     mux_args.extend(track_map_args(&settings, metadata, &target_ext_lc, None, Some(1)));
+                    mux_args.extend(["-bsf:s".to_string(), subtitles_end_with_clip(seg_duration)]);
                 }
                 mux_args.extend(vec![
                     "-c:v".to_string(),
@@ -4080,24 +4170,24 @@ where
     let loop_fps = if metadata.fps > 0.0 { metadata.fps } else { 30.0 };
     let cut_clip = |seg: &crate::state::Segment, offset: f64, target: &str| -> Result<(), String> {
         match clip_loop(seg, loop_fps) {
-            None => run_cut_segment(seg.start, seg.end, offset, target, seg.audio_muted),
+            None => run_cut_segment(seg.start, seg.end, offset, target, seg.audio_muted, seg.rate()),
             Some((loop_end, total)) => {
                 let base_path = temp_dir.join(format!(
                     "hybridcut_loopbase_{}_{}.{}",
                     std::process::id(),
                     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos(),
-                    ext
+                    if matches!(ext.to_ascii_lowercase().as_str(), "ts" | "mts" | "m2ts") { "mkv" } else { ext }
                 ));
                 let base_str = base_path.to_string_lossy().to_string();
-                let result = run_cut_segment(seg.start, loop_end, offset, &base_str, seg.audio_muted).and_then(|_| {
+                let result = run_cut_segment(seg.start, loop_end, offset, &base_str, seg.audio_muted, seg.rate()).and_then(|_| {
                     loop_file_to(
                         &ffmpeg_bin,
                         &base_str,
-                        loop_end - seg.start,
-                        total,
+                        (loop_end - seg.start) / seg.rate(),
+                        total / seg.rate(),
                         loop_fps,
                         target,
-                        offset + (loop_end - seg.start),
+                        offset + (loop_end - seg.start) / seg.rate(),
                         total_cut_duration,
                         &progress_cb,
                     )
@@ -4119,7 +4209,7 @@ where
                 .map_err(|e| format!("Couldn't create the folder {}: {}", separate_dir, e))?;
         }
         for (idx, seg) in segments.iter().enumerate() {
-            let seg_dur = (seg.end - seg.start).max(0.001);
+            let seg_dur = seg.output_duration().max(0.001);
             let out_name = crate::components::export_panel::resolve_clip_output_name(
                 &settings.output_filename_pattern,
                 &metadata.file_name,
@@ -4143,7 +4233,7 @@ where
     if is_merge {
         if temp_files.is_empty() {
             for (idx, seg) in segments.iter().enumerate() {
-                let seg_dur = (seg.end - seg.start).max(0.001);
+                let seg_dur = seg.output_duration().max(0.001);
                 let temp_path = temp_dir.join(format!(
                     "hybridcut_part_{}_{}_{}.{}",
                     std::process::id(),
@@ -4281,6 +4371,34 @@ mod tests {
 
         assert!(status.success(), "Failed to create test video with ffmpeg");
         test_path
+    }
+
+    #[test]
+    fn speed_filters_keep_the_voice_and_the_frame_rate() {
+        assert_eq!(tempo_filter(1.5), "atempo=1.500000");
+        assert_eq!(tempo_filter(5.0), "atempo=2,atempo=2,atempo=1.250000");
+        assert_eq!(tempo_filter(0.2), "atempo=0.5,atempo=0.5,atempo=0.800000");
+        assert_eq!(frame_rate_text(29.97), "30000/1001");
+        assert_eq!(frame_rate_text(23.976), "24000/1001");
+        assert_eq!(frame_rate_text(25.0), "25");
+    }
+
+    #[test]
+    fn a_faster_clip_is_shorter() {
+        let test_video = get_or_create_test_video();
+        let source = test_video.to_string_lossy().to_string();
+        let meta = crate::components::modals::batch_modal::probe_metadata(&source).unwrap();
+        let mut settings = ExportSettings::default();
+        settings.mode = "smart".to_string();
+        settings.output_dir = std::env::temp_dir().to_string_lossy().to_string();
+        settings.save_in_source_dir = false;
+        settings.output_filename_pattern = format!("test_speed_{}", std::process::id());
+        let mut clip = Segment::new("seg-1", "Clip 1", 1.0, 9.0, "#14b8a6");
+        clip.speed = 4.0;
+        let created = execute_cut_job(&settings, &source, &[clip], &meta, |_| {}).unwrap();
+        let length = crate::media::probe::probe_video(&created[0]).unwrap().duration;
+        let _ = std::fs::remove_file(&created[0]);
+        assert!((length - 2.0).abs() < 0.1, "the clip is {length} seconds long");
     }
 
     #[test]

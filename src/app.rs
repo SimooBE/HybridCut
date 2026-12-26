@@ -1249,6 +1249,7 @@ fn create_cut_job_from_state(
             loop_start: None,
             loop_end: None,
             audio_muted: false,
+            speed: 1.0,
         }]
     } else {
         segs.to_vec()
@@ -1257,7 +1258,7 @@ fn create_cut_job_from_state(
     let total_dur: f64 = if settings.multi_cut_mode == "chapters" {
         meta.duration
     } else {
-        effective_segs.iter().map(|s| (s.end - s.start).max(0.0)).sum()
+        effective_segs.iter().map(|s| s.output_duration()).sum()
     };
 
     let ext = if settings.output_container == "original" {
@@ -2768,13 +2769,15 @@ pub fn App() -> Element {
             let part2_id = format!("seg-{}-{}", fastrand::u64(..), fastrand::u32(..));
             let part2_name = format!("{} (Part 2)", target.name);
             let part2_color = get_clip_color(idx + 1).to_string();
-            let part2 = Segment::new(
+            let mut part2 = Segment::new(
                 &part2_id,
                 &part2_name,
                 cur_time,
                 target.end,
                 &part2_color,
             );
+            part2.speed = target.speed;
+            part2.audio_muted = target.audio_muted;
 
             let mut next_segs = cur_segs;
             next_segs.remove(idx);
@@ -3328,6 +3331,20 @@ pub fn App() -> Element {
         record_history_fn(segments, history_past, history_future);
         if let Some(s) = segs.iter_mut().find(|s| s.id == id) {
             s.audio_muted = !s.audio_muted;
+        }
+        segments.set(segs);
+        is_dirty.set(true);
+    };
+
+    let on_set_speed = move |(id, speed): (Option<String>, f64)| {
+        let mut segs = segments.read().clone();
+        let wanted = |s: &Segment| id.as_ref().is_none_or(|id| s.id == *id);
+        if !segs.iter().any(|s| wanted(s) && s.speed != speed) {
+            return;
+        }
+        record_history_fn(segments, history_past, history_future);
+        for s in segs.iter_mut().filter(|s| wanted(s)) {
+            s.speed = speed;
         }
         segments.set(segs);
         is_dirty.set(true);
@@ -3986,7 +4003,7 @@ pub fn App() -> Element {
     };
     let effective_active_id = active_seg.as_ref().map(|s| s.id.clone());
 
-    let total_cut_duration: f64 = segments.read().iter().map(|s| (s.end - s.start).max(0.0)).sum();
+    let total_cut_duration: f64 = segments.read().iter().map(|s| s.output_duration()).sum();
     let _total_cut_dur_str = format_compact_timecode(total_cut_duration);
 
     let can_undo = !history_past.read().is_empty();
@@ -4284,6 +4301,7 @@ pub fn App() -> Element {
                 theme: app_settings.read().theme.clone(),
                 quick_export: rsx! {
                     QuickExport {
+                        segments: segments.read().clone(),
                         metadata: metadata.read().clone(),
                         settings: {
                             let mut s = export_settings.read().clone();
@@ -4659,6 +4677,7 @@ pub fn App() -> Element {
                         on_update_name: on_update_name,
                         on_update_color: on_update_color,
                         on_toggle_audio_muted: on_toggle_audio_muted,
+                        on_set_speed: on_set_speed,
                         on_extend_segment: on_extend_segment,
                         on_play_segment: on_play_segment,
                         on_open_export: move |_| active_modal.set(ModalType::Export),
@@ -4716,6 +4735,12 @@ pub fn App() -> Element {
                                     .filter(|s| s.audio_muted)
                                     .map(|s| (s.start, s.end))
                                     .collect::<Vec<(f64, f64)>>(),
+                                clip_speeds: segments
+                                    .read()
+                                    .iter()
+                                    .filter(|s| s.has_speed())
+                                    .map(|s| (s.start, s.end, s.rate()))
+                                    .collect::<Vec<(f64, f64, f64)>>(),
                                 cut_ranges: segments
                                     .read()
                                     .iter()
@@ -5074,6 +5099,14 @@ pub fn App() -> Element {
 
             if *show_report_problem.read() {
                 ReportProblemModal { on_close: move |_| show_report_problem.set(false) }
+            }
+
+            if *active_modal.read() == ModalType::Compress {
+                crate::tools::compress::CompressModal {
+                    video_path: metadata.read().as_ref().map(|m| m.file_path.clone()),
+                    default_export_dir: app_settings.read().default_export_dir.clone(),
+                    on_close: move |_| active_modal.set(ModalType::None),
+                }
             }
 
             if *active_modal.read() == ModalType::BatchProcess {

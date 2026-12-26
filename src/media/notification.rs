@@ -278,6 +278,13 @@ pub fn resolve_task_info(
             if action_verb.is_none() {
                 action_verb = Some("muxing audio".to_string());
             }
+        } else if lower.contains("compress") {
+            if action_name.is_none() {
+                action_name = Some("Compression".to_string());
+            }
+            if action_verb.is_none() {
+                action_verb = Some("compressing".to_string());
+            }
         } else if lower.contains("loudness") || lower.contains("normaliz") {
             if options.and_then(|o| o.tool_name.as_ref()).is_none() {
                 tool_name = "Loudness Normalizer".to_string();

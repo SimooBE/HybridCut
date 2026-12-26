@@ -43,6 +43,8 @@ pub fn VideoPlayer(
     #[props(default)]
     muted_ranges: Vec<(f64, f64)>,
     #[props(default)]
+    clip_speeds: Vec<(f64, f64, f64)>,
+    #[props(default)]
     cut_ranges: Vec<(f64, f64)>,
     #[props(default)]
     on_change_audio_track: EventHandler<usize>,
@@ -492,6 +494,13 @@ pub fn VideoPlayer(
                 visual_angle.set(deg);
             }
         }
+    }));
+
+    use_effect(use_reactive((&clip_speeds, &metadata), move |(speeds, _meta)| {
+        let list = speeds.iter().map(|(s, e, r)| format!("[{s:.3},{e:.3},{r:.3}]")).collect::<Vec<_>>().join(",");
+        let _ = dioxus::document::eval(&format!(
+            "if (window.__hybridcutTimeline && window.__hybridcutTimeline.setClipSpeeds) window.__hybridcutTimeline.setClipSpeeds([{list}]);"
+        ));
     }));
 
     use_effect(use_reactive((&volume, &is_muted, &playback_rate, &metadata), move |(vol, muted, rate, _meta)| {
