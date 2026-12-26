@@ -118,6 +118,7 @@ pub fn SettingsModal(
         }
     };
 
+    let own_languages = settings.own_languages.clone();
     let on_handle_save = move |_| {
         let new_s = AppSettings {
             theme: theme.read().clone(),
@@ -136,6 +137,7 @@ pub fn SettingsModal(
             shortcut_preset: shortcut_preset.read().clone(),
             custom_ffmpeg_path: custom_ffmpeg_path.read().trim().to_string(),
             custom_ffprobe_path: custom_ffprobe_path.read().trim().to_string(),
+            own_languages: own_languages.clone(),
             snapshot_format: snapshot_format.read().clone(),
             snapshot_jpeg_quality: (*snapshot_jpeg_quality.read()).clamp(50, 100),
             keep_source_file_date: *keep_source_file_date.read(),

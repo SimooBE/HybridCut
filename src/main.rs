@@ -6,6 +6,7 @@ mod app;
 mod applog;
 mod components;
 pub mod file_association;
+mod languages;
 mod media;
 mod state;
 mod time_utils;

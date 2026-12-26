@@ -155,6 +155,13 @@ Short clips work best. If the file is too big, choose a smaller width, fewer fra
 
 Builds one MKV file from separate parts: video, extra audio, subtitles, chapters, fonts and a cover image. Nothing is re-encoded.
 
+1. Click **Add Files**. Each file goes into its group: video, audio, subtitles or others.
+2. Untick what you don't want. You can give each track a name and a language.
+3. **Default** is the track a player starts with. **Forced** subtitles are shown even when subtitles are off.
+4. Click **Create MKV**.
+
+Your language is not in the list? Choose **Add a language...** and type its name or code. HybridCut remembers it.
+
 ### Extract Tracks
 
 The opposite: saves parts of your video as separate files. Tick what you want: video, sound, subtitles, cover, fonts or chapters. Nothing is re-encoded.

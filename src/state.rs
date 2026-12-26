@@ -1447,6 +1447,9 @@ pub struct AppSettings {
     pub shortcut_preset: String,
     #[serde(default, alias = "customFfmpegPath")]
     pub custom_ffmpeg_path: String,
+    /// Languages someone added in the Track Multiplexer.
+    #[serde(default, alias = "ownLanguages")]
+    pub own_languages: Vec<String>,
     #[serde(default, alias = "customFfprobePath")]
     pub custom_ffprobe_path: String,
     /// Snapshot file format: "png" or "jpg".
@@ -1570,6 +1573,7 @@ impl Default for AppSettings {
             shortcuts: std::collections::HashMap::new(),
             shortcut_preset: default_shortcut_preset(),
             custom_ffmpeg_path: String::new(),
+            own_languages: Vec::new(),
             custom_ffprobe_path: String::new(),
             snapshot_format: default_snapshot_format(),
             snapshot_jpeg_quality: default_snapshot_quality(),

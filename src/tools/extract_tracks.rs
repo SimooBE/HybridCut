@@ -49,7 +49,7 @@ struct Track {
 }
 
 /// Extension and codec for saving subtitles. None: there is no file type for them.
-fn subtitle_file(codec: &str) -> Option<(&'static str, &'static str)> {
+pub fn subtitle_file(codec: &str) -> Option<(&'static str, &'static str)> {
     match codec {
         "subrip" | "srt" => Some(("srt", "copy")),
         "ass" | "ssa" => Some(("ass", "copy")),
@@ -125,6 +125,8 @@ fn read_tracks(json: &serde_json::Value) -> (Vec<Track>, Vec<String>) {
             _ => continue,
         };
         details.extend(language.clone());
+        // A name like "Stereo" only repeats what is already there.
+        let title = title.filter(|t| !details.iter().any(|d| d.eq_ignore_ascii_case(t)));
         details.extend(title.clone());
         let mut parts = vec![number.to_string(), name];
         parts.extend(language);
@@ -145,14 +147,14 @@ fn read_tracks(json: &serde_json::Value) -> (Vec<Track>, Vec<String>) {
     (tracks, left_out)
 }
 
-fn probe(path: &str) -> Option<serde_json::Value> {
+pub fn probe(path: &str) -> Option<serde_json::Value> {
     let mut cmd = std::process::Command::new(crate::media::probe::get_ffprobe_path());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x08000000);
     }
-    let out = cmd.args(["-v", "error", "-show_streams", "-show_chapters", "-of", "json", path]).output().ok()?;
+    let out = cmd.args(["-v", "error", "-show_format", "-show_streams", "-show_chapters", "-of", "json", path]).output().ok()?;
     serde_json::from_slice(&out.stdout).ok()
 }
 
@@ -403,10 +405,7 @@ pub fn TrackExtractorModal(video: VideoMetadata, on_close: EventHandler<()>) -> 
                                 p { class: "text-xs text-zinc-400", "Subtitles that can't be saved as a file: {left_out.read().join(\", \")}" }
                             }
                             div { class: "border border-zinc-800 rounded-md px-4 py-2.5 flex items-center justify-between gap-4",
-                                div { class: "shrink-0",
-                                    p { class: "text-[12px] text-zinc-100", "Folder" }
-                                    p { class: "text-[11px] text-zinc-500 mt-0.5", "The files get their own folder in here" }
-                                }
+                                p { class: "text-[12px] text-zinc-100 shrink-0", "Folder" }
                                 div { class: "flex items-center gap-2 min-w-0",
                                     span { class: "text-xs text-zinc-400 truncate", title: "{folder}", "{folder}" }
                                     button { r#type: "button", onclick: browse, class: "{small_button}", "Browse" }
@@ -428,6 +427,8 @@ pub fn TrackExtractorModal(video: VideoMetadata, on_close: EventHandler<()>) -> 
                     p { class: "text-xs text-zinc-400 min-w-0 truncate",
                         if let Some((dir, _)) = saved.read().as_ref() {
                             "Saved in the folder {dir.file_name().unwrap_or_default().to_string_lossy()}"
+                        } else if total > 0 {
+                            "Saved in a new folder: {video_name}"
                         }
                     }
                     div { class: "flex items-center gap-2 shrink-0",

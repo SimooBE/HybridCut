@@ -5,5 +5,6 @@ pub mod extract_tracks;
 pub mod gif;
 pub mod keyframes;
 pub mod modal;
+pub mod multiplexer;
 pub mod rotate;
 pub mod video;

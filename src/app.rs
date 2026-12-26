@@ -5473,10 +5473,16 @@ pub fn App() -> Element {
             }
 
             if *active_modal.read() == ModalType::MkvMultiplexer {
-                crate::tools::video::MkvMultiplexerModal {
-                    video_path: metadata.read().as_ref().map(|m| m.file_path.clone()).unwrap_or_default(),
-                    metadata: metadata.read().clone(),
-                    timeline_segments: segments.read().clone(),
+                crate::tools::multiplexer::MultiplexerModal {
+                    video: metadata.read().clone(),
+                    clips: segments.read().clone(),
+                    own_languages: app_settings.read().own_languages.clone(),
+                    on_change_languages: move |list: Vec<String>| {
+                        let mut s = app_settings.read().clone();
+                        s.own_languages = list;
+                        crate::state::save_settings(&s);
+                        app_settings.set(s);
+                    },
                     on_close: move |_| active_modal.set(ModalType::None),
                 }
             }

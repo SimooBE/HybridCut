@@ -460,7 +460,7 @@ fn loudnorm_filter(target_lufs: f64, metadata: &VideoMetadata) -> String {
 /// MKV/MP4 fails with "Can't write packet with unknown timestamp". `+genpts` rebuilds them.
 /// DVD VOB/MPG hits the same error after a seek (the first audio packet has no timestamp).
 /// Input option: goes before `-i`.
-fn copy_input_fixes(source_file: &str) -> Vec<String> {
+pub fn copy_input_fixes(source_file: &str) -> Vec<String> {
     let is_avi = std::path::Path::new(source_file)
         .extension()
         .and_then(|e| e.to_str())
