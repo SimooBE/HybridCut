@@ -237,7 +237,11 @@ pub fn VideoPlayer(
                                     var gLL = ctx.createGain(), gLR = ctx.createGain();
                                     var gRL = ctx.createGain(), gRR = ctx.createGain();
                                     var clipMute = ctx.createGain();
-                                    source.connect(splitter);
+                                    var toStereo = ctx.createGain();
+                                    toStereo.channelCount = 2;
+                                    toStereo.channelCountMode = 'explicit';
+                                    source.connect(toStereo);
+                                    toStereo.connect(splitter);
                                     splitter.connect(gLL, 0);
                                     splitter.connect(gLR, 0);
                                     splitter.connect(gRL, 1);
@@ -594,9 +598,9 @@ pub fn VideoPlayer(
     let has_orientation = norm_deg != 0 || (flip != "none" && !flip.is_empty());
     let repair_label: Option<String> = match audio_channel_repair.as_deref() {
         None | Some("none") | Some("") => None,
-        Some("blend_both") => Some("Blend".to_string()),
-        Some("left_to_both") => Some("Left to Both".to_string()),
-        Some("right_to_both") => Some("Right to Both".to_string()),
+        Some("blend_both") => Some("Mix both".to_string()),
+        Some("left_to_both") => Some("Left on both".to_string()),
+        Some("right_to_both") => Some("Right on both".to_string()),
         Some(other) => Some(other.to_string()),
     };
 

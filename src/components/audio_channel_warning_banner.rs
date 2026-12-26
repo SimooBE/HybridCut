@@ -26,7 +26,7 @@ pub fn AudioChannelWarningBanner(props: AudioChannelWarningBannerProps) -> Eleme
     };
 
     let description = if is_alternating {
-        "The audio signal moves between left and right channels. Repair can blend both channels into a balanced stereo output.".to_string()
+        "The audio signal moves between left and right channels. Repair can mix both, so both ears hear the same.".to_string()
     } else if is_left_only {
         "The right channel has no usable signal. Repair can copy the available audio to both channels.".to_string()
     } else {
@@ -47,9 +47,9 @@ pub fn AudioChannelWarningBanner(props: AudioChannelWarningBannerProps) -> Eleme
     };
 
     let quick_fix_label = match recommended_mode.as_str() {
-        "blend_both" => "Blend",
-        "left_to_both" => "Left to Both",
-        _ => "Right to Both",
+        "blend_both" => "Mix both",
+        "left_to_both" => "Left on both",
+        _ => "Right on both",
     };
 
     let rec_mode_for_click = recommended_mode.clone();

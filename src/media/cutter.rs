@@ -808,10 +808,10 @@ pub fn audio_edge_fade_filter(fade_ms: u32, clip_duration_secs: f64) -> Option<S
 
 pub fn get_audio_repair_pan_filter(mode: Option<&str>) -> Option<&'static str> {
     match mode {
-        Some("left_to_both") => Some("pan=stereo|c0=c0|c1=c0"),
-        Some("right_to_both") => Some("pan=stereo|c0=c1|c1=c1"),
+        Some("left_to_both") => Some("aformat=channel_layouts=stereo,pan=stereo|c0=c0|c1=c0"),
+        Some("right_to_both") => Some("aformat=channel_layouts=stereo,pan=stereo|c0=c1|c1=c1"),
         Some("blend_both") | Some("downmix_mono") | Some("auto") => {
-            Some("pan=stereo|c0=0.5*c0+0.5*c1|c1=0.5*c0+0.5*c1")
+            Some("aformat=channel_layouts=stereo,pan=stereo|c0=0.5*c0+0.5*c1|c1=0.5*c0+0.5*c1")
         }
         _ => None,
     }

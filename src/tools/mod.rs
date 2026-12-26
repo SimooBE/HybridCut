@@ -9,4 +9,5 @@ pub mod loudness;
 pub mod modal;
 pub mod multiplexer;
 pub mod rotate;
+pub mod stereo;
 pub mod video;

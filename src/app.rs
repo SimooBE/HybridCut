@@ -5274,11 +5274,10 @@ pub fn App() -> Element {
 
             if *active_modal.read() == ModalType::ChannelRepair {
                 if let Some(meta) = metadata.read().as_ref() {
-                    crate::tools::audio::AudioChannelRepairModal {
-                        video_path: meta.file_path.clone(),
-                        metadata: Some(meta.clone()),
-                        initial_analysis: detected_audio_channel_issue.read().clone(),
-                        current_repair_mode: export_settings.read().audio_channel_repair.clone(),
+                    crate::tools::stereo::StereoRepairModal {
+                        video: meta.clone(),
+                        known: detected_audio_channel_issue.read().clone(),
+                        current: export_settings.read().audio_channel_repair.clone(),
                         on_apply: move |mode: Option<String>| {
                             let mut es = export_settings.read().clone();
                             es.audio_channel_repair = mode;
