@@ -195,7 +195,7 @@ pub fn ClipsModal(
                     button {
                         r#type: "button",
                         class: "w-7 h-7 flex items-center justify-center text-zinc-400 hover:text-white hover:bg-zinc-800 rounded-md transition cursor-pointer",
-                        title: "Close (Esc)",
+                        title: "Close",
                         onclick: move |_| on_close.call(()),
                         svg { class: "w-4 h-4", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2",
                             line { x1: "18", y1: "6", x2: "6", y2: "18" }

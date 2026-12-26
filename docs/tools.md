@@ -38,7 +38,7 @@ Your original video is never changed.
 ## Tools that make clips
 
 > [!NOTE]
-> These tools replace your current clips. Press <kbd>Ctrl</kbd> + <kbd>Z</kbd> to get them back. To add to your clips instead, choose **Append** in Remove Silence or **Add to cuts** in Scene Detection.
+> These tools replace your current clips. Press <kbd>Ctrl</kbd> + <kbd>Z</kbd> to get them back. To add to your clips instead, choose **Append** in Remove Silence.
 
 ### Remove Silence
 
@@ -54,7 +54,7 @@ Not finding enough? Raise the threshold or lower the minimum pause.
 
 ### Scene Detection
 
-Finds the moments where the picture changes completely, and makes a clip of each scene. Start with **Balanced**. If it misses scenes, try **Sensitive**. If it finds too many, try **Strict**.
+Finds the moments where the picture changes completely, and makes a clip of each scene. After the scan, move the **Sensitivity** slider: a lower number finds more scenes, a higher number fewer. The list changes right away.
 
 ### Detect Black & Freeze Frames
 

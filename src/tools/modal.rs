@@ -55,8 +55,9 @@ pub fn ToolProgressBar(
             }
             div { class: "w-full h-3 bg-zinc-800 rounded-full overflow-hidden",
                 div {
-                    class: "h-full rounded-full bg-teal-500 transition-all duration-300",
-                    style: "width: {clamped}%",
+                    class: "h-full rounded-full bg-teal-500",
+                    // Short and even, so the bar keeps up with many updates per second.
+                    style: "width: {clamped}%; transition: width 100ms linear;",
                 }
             }
             if let Some(det) = detail {
@@ -163,4 +164,25 @@ pub fn Row(label: String, #[props(default)] hint: String, children: Element) -> 
 /// The choices of a `Choice`, as (value, label).
 pub fn options(list: &[(&str, &str)]) -> Vec<(String, String)> {
     list.iter().map(|(value, label)| (value.to_string(), label.to_string())).collect()
+}
+
+/// Slider with its value next to it.
+#[component]
+pub fn Slider(value: f64, min: f64, max: f64, step: f64, text: String, on_change: EventHandler<f64>) -> Element {
+    rsx! {
+        input {
+            r#type: "range",
+            min: "{min}",
+            max: "{max}",
+            step: "{step}",
+            class: "w-48 accent-teal-500 cursor-pointer",
+            value: "{value}",
+            oninput: move |e: Event<FormData>| {
+                if let Ok(v) = e.value().parse::<f64>() {
+                    on_change.call(v);
+                }
+            },
+        }
+        span { class: "w-16 text-right text-xs text-zinc-200 tabular-nums whitespace-nowrap", "{text}" }
+    }
 }

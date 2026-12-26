@@ -361,7 +361,7 @@ pub fn BatchModal(
                     }
                     button {
                         r#type: "button",
-                        title: "Close (Esc)",
+                        title: "Close",
                         disabled: is_busy,
                         onclick: move |_| on_close.call(()),
                         class: "w-7 h-7 flex items-center justify-center text-zinc-400 hover:text-white hover:bg-zinc-800 rounded-md transition cursor-pointer",

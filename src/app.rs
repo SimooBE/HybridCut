@@ -5284,19 +5284,13 @@ pub fn App() -> Element {
                     crate::tools::detection::SceneDetectModal {
                         video_path: meta.file_path.clone(),
                         video_duration: meta.duration,
-                        on_apply: move |(new_segs, is_replace): (Vec<Segment>, bool)| {
+                        on_apply: move |new_segs: Vec<Segment>| {
                             record_history_fn(segments, history_past, history_future);
                             if let Some(first) = new_segs.first() {
                                 active_segment_id.set(Some(first.id.clone()));
                                 current_time.set(first.start);
                             }
-                            if is_replace {
-                                segments.set(new_segs);
-                            } else {
-                                let mut cur = segments.read().clone();
-                                cur.extend(new_segs);
-                                segments.set(cur);
-                            }
+                            segments.set(new_segs);
                             set_toast("Applied detected scenes to timeline".to_string(), false, toast);
                         },
                         on_close: move |_| active_modal.set(ModalType::None),
