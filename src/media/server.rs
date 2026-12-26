@@ -43,6 +43,7 @@ fn build_stream_ffmpeg_args(
     has_video: bool,
     has_audio: bool,
     audio_track: usize,
+    audio_shift: f64,
 ) -> Vec<String> {
     let mut args: Vec<String> = vec![
         "-hide_banner".into(),
@@ -61,9 +62,20 @@ fn build_stream_ffmpeg_args(
         args.push(format!("{:.3}", start_sec - pre_roll));
     }
 
+    args.extend(["-i".into(), file_path.to_string()]);
+    let audio_input = if has_audio && audio_shift != 0.0 {
+        let first = if start_sec > 0.05 { start_sec - pre_roll } else { 0.0 } - audio_shift;
+        if first >= 0.0 {
+            args.extend(["-ss".into(), format!("{:.3}", first)]);
+        } else {
+            args.extend(["-itsoffset".into(), format!("{:.3}", -first)]);
+        }
+        args.extend(["-i".into(), file_path.to_string()]);
+        1
+    } else {
+        0
+    };
     args.extend([
-        "-i".into(),
-        file_path.to_string(),
         "-map_metadata".into(),
         "-1".into(),
         "-map_chapters".into(),
@@ -78,7 +90,7 @@ fn build_stream_ffmpeg_args(
         args.extend(["-map".into(), "0:v:0?".into()]);
     }
     if has_audio {
-        args.extend(["-map".into(), format!("0:a:{}?", audio_track)]);
+        args.extend(["-map".into(), format!("{}:a:{}?", audio_input, audio_track)]);
     }
 
     if has_video {
@@ -1146,7 +1158,8 @@ fn handle_connection(mut stream: TcpStream) {
                 .get("atrack")
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(0);
-            cmd.args(build_stream_ffmpeg_args(&file_path, start_sec, has_video, has_audio, audio_track));
+            let audio_shift: f64 = query_map.get("shift").and_then(|s| s.parse().ok()).unwrap_or(0.0);
+            cmd.args(build_stream_ffmpeg_args(&file_path, start_sec, has_video, has_audio, audio_track, audio_shift));
             cmd.stdout(Stdio::piped());
             cmd.stderr(Stdio::null());
 
@@ -1698,7 +1711,7 @@ mod tests {
             .expect("spawn ffmpeg test mkv generator");
         assert!(gen_status.success());
 
-        let stream_args = super::build_stream_ffmpeg_args(&src_mkv.to_string_lossy(), 1.25, true, true, 0);
+        let stream_args = super::build_stream_ffmpeg_args(&src_mkv.to_string_lossy(), 1.25, true, true, 0, 0.0);
         let stream_out = std::process::Command::new(&ffmpeg)
             .args(&stream_args)
             .output()

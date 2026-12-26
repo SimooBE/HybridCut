@@ -1,4 +1,3 @@
-pub mod audio;
 pub mod audio_track;
 pub mod detection;
 pub mod extract_audio;
@@ -10,4 +9,5 @@ pub mod modal;
 pub mod multiplexer;
 pub mod rotate;
 pub mod stereo;
+pub mod sync;
 pub mod video;

@@ -322,14 +322,6 @@ pub fn cut_lossless(input_path: &str, start_sec: f64, end_sec: f64, output_path:
     Ok(output_path.to_string())
 }
 
-pub fn free_output_path_beside(src: &std::path::Path, name: &str, ext: &str) -> PathBuf {
-    let dir = src
-        .parent()
-        .map(|d| d.to_string_lossy().to_string())
-        .unwrap_or_else(|| ".".to_string());
-    free_output_path(&dir, name, ext)
-}
-
 pub fn free_dir_path(parent: &std::path::Path, name: &str) -> PathBuf {
     let first = parent.join(name);
     if !first.exists() {

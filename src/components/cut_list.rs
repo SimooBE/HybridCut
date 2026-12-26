@@ -43,7 +43,7 @@ fn CutCard(
         0
     };
     let is_hours_clip = duration >= 3600.0;
-    let clip_color = if seg.color.is_empty() { "#14b8a6" } else { &seg.color };
+    let clip_color = crate::state::clip_css_color(&seg.color);
     let is_dragging_this = *dragged_idx.read() == Some(idx);
     let is_color_picker_open = color_picker_segment_id.read().as_deref() == Some(&seg_id);
 
@@ -171,7 +171,7 @@ fn CutCard(
 
                         button {
                             r#type: "button",
-                            title: "Clip color: {clip_color} (Click to change)",
+                            title: "Clip color (Click to change)",
                             class: if is_color_picker_open {
                                 "hc-clip-tone-bg relative z-50 w-3 h-3 rounded-full border border-white/30 hover:border-white transition-transform hover:scale-125 shadow-xs cursor-pointer"
                             } else {

@@ -26,10 +26,25 @@ const MOST_SQUASHED: f64 = 5.0;
 const EVEN_OUT: &str = "dynaudnorm=f=400:g=21:m=20:p=0.8:r=0.2";
 
 #[derive(Clone, Debug, PartialEq)]
-struct Track {
-    codec: String,
-    channels: u32,
-    rate: u32,
+pub struct Track {
+    pub codec: String,
+    pub channels: u32,
+    pub rate: u32,
+}
+
+impl Track {
+    pub fn all(video: &VideoMetadata) -> Vec<Track> {
+        video
+            .streams
+            .iter()
+            .filter(|s| s.codec_type == "audio")
+            .map(|s| Track {
+                codec: s.codec_name.to_lowercase(),
+                channels: s.channels.unwrap_or(2),
+                rate: s.sample_rate.filter(|r| *r > 0).unwrap_or(48000),
+            })
+            .collect()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -49,7 +64,7 @@ struct Job {
     out_file: PathBuf,
 }
 
-fn encoder(ext: &str, track: &Track) -> (String, String) {
+pub fn encoder(ext: &str, track: &Track) -> (String, String) {
     let codec = track.codec.as_str();
     let many = track.channels > 2;
     let same = match codec {
@@ -327,16 +342,7 @@ pub fn LoudnessModal(video: VideoMetadata, on_close: EventHandler<()>) -> Elemen
     let ext = source.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_else(|| "mkv".to_string());
     let default_name =
         format!("{}_normalized", source.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default());
-    let tracks: Vec<Track> = video
-        .streams
-        .iter()
-        .filter(|s| s.codec_type == "audio")
-        .map(|s| Track {
-            codec: s.codec_name.to_lowercase(),
-            channels: s.channels.unwrap_or(2),
-            rate: s.sample_rate.filter(|r| *r > 0).unwrap_or(48000),
-        })
-        .collect();
+    let tracks = Track::all(&video);
     let track_count = tracks.len();
 
     let mut target = use_signal(|| "web".to_string());

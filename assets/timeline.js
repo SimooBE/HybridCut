@@ -2496,6 +2496,7 @@
     window.__applyAccentColor = function (hex) {
         if (!hex || !/^#[0-9a-fA-F]{6}$/.test(hex)) return;
         window.__accentChoice = hex;
+        document.documentElement.style.setProperty('--theme-clip', ensureVisibleAccent(hex));
         const isLight = document.documentElement.classList.contains('light');
         hex = isLight ? lightModeAccent(hex) : ensureVisibleAccent(hex);
         const palette = generateAccentPalette(hex);

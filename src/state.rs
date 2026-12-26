@@ -244,6 +244,16 @@ pub const CLIP_PALETTE: &[&str] = &[
     "#a855f7",
 ];
 
+pub const THEME_CLIP_COLOR: &str = "theme";
+
+pub fn clip_css_color(color: &str) -> &str {
+    match color {
+        THEME_CLIP_COLOR => "var(--theme-clip)",
+        "" => "#14b8a6",
+        picked => picked,
+    }
+}
+
 pub fn get_clip_color(index: usize) -> &'static str {
     CLIP_PALETTE[index % CLIP_PALETTE.len()]
 }
@@ -979,7 +989,6 @@ pub enum ModalType {
     ChannelRepair,
     AudioSync,
     BlackFreezeDetect,
-    KeyframeScan,
     CommandHistory,
     CreateClips,
     RemoveClips,

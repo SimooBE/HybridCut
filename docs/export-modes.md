@@ -23,7 +23,7 @@ A video doesn't store every frame as a full picture. It stores a full picture no
 
 A player can't start in the middle of those changes. It needs a keyframe first. That is why copying a video without re-encoding can only start at a keyframe, and why the modes below behave differently.
 
-To see the keyframes of your video on the timeline, choose **Tools > Scan Keyframes**.
+To see the keyframes of your video on the timeline, choose **Tools > Show Keyframes**.
 
 ## Lossless
 

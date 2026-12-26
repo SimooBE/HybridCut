@@ -200,6 +200,8 @@ pub fn Header(
     on_reset_zoom: EventHandler<()>,
     on_set_zoom: EventHandler<f64>,
     on_set_theme: EventHandler<String>,
+    show_keyframes: bool,
+    on_toggle_keyframes: EventHandler<()>,
     on_toggle_theme: EventHandler<()>,
     quick_export: Element,
 ) -> Element {
@@ -999,8 +1001,14 @@ pub fn Header(
                                 r#type: "button",
                                 disabled: !has_file,
                                 class: "w-full flex items-center justify-between px-3.5 pt-2.5 pb-2.5 rounded-b-xl hover:bg-teal-500/15 hover:text-teal-200 disabled:opacity-40 text-left transition cursor-pointer",
-                                onclick: move |_| open_tool(crate::state::ModalType::KeyframeScan),
-                                span { "Scan Keyframes..." }
+                                onclick: move |_| {
+                                    close_menu(());
+                                    on_toggle_keyframes.call(());
+                                },
+                                span { "Show Keyframes" }
+                                if show_keyframes {
+                                    span { class: "text-teal-400 font-bold", "✓" }
+                                }
                             }
                         }
                     }

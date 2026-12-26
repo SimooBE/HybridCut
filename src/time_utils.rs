@@ -13,10 +13,6 @@ pub fn format_timecode(seconds: f64, include_ms: bool) -> String {
     }
 }
 
-pub fn format_time(seconds: f64) -> String {
-    format_timecode(seconds, false)
-}
-
 pub fn format_compact_timecode(seconds: f64) -> String {
     let safe_sec = if seconds.is_nan() || seconds < 0.0 { 0.0 } else { seconds };
     let total_seconds = safe_sec.floor() as u64;

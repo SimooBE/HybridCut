@@ -31,7 +31,7 @@ fn find_pauses(levels: &[Level], below_db: f64, min_pause: f64, duration: f64) -
     pauses
 }
 
-fn clips_between(pauses: &[(f64, f64)], extra: f64, duration: f64) -> Vec<(f64, f64)> {
+pub(super) fn clips_between(pauses: &[(f64, f64)], extra: f64, duration: f64) -> Vec<(f64, f64)> {
     let mut parts = Vec::new();
     let mut from = 0.0f64;
     for (start, end) in pauses {

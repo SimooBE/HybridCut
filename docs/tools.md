@@ -58,10 +58,12 @@ Finds the moments where the picture changes completely, and makes a clip of each
 
 ### Detect Black & Freeze Frames
 
-Finds black gaps and moments where the picture stands still. Click a result to look at it, and untick the ones that are fine. Then choose:
+Finds black gaps and moments where the picture stands still. Untick the ones that are fine, then choose what to make clips of:
 
-- **Remove detected scenes** makes clips of everything except those parts.
-- **Keep only detected scenes** does the opposite.
+- **Everything else** leaves those parts out.
+- **Only these parts** does the opposite.
+
+Parts are missed because the video has noise? Set **Tolerance** to **High**.
 
 ## Picture
 
@@ -103,12 +105,12 @@ If you also crop, the crop box stays on the same part of the picture.
 
 ### Fix Audio / Video Sync
 
-Play the video and change the offset until the sound matches the picture. You hear the change right away.
+Play the video and change the number until the sound matches the picture. The video keeps playing, and you hear each change after about a second.
 
-- The sound comes **too early**: move it later (+).
-- The sound comes **too late**: move it earlier (−).
+- The sound comes **before** the picture: go up, for example 0.3.
+- The sound comes **after** the picture: go down, for example -0.3.
 
-**Apply** saves a corrected copy next to your video. The picture is not re-encoded.
+**Save Video** saves a corrected copy. The picture is not re-encoded.
 
 ### Repair Stereo Channel
 
@@ -174,7 +176,7 @@ Only need the sound, or want it as MP3? Use [Extract Audio](#extract-audio).
 
 ## More
 
-- **Scan Keyframes** marks the keyframes on the timeline. [Why that helps](export-modes.md#why-keyframes-matter).
+- **Show Keyframes** marks the keyframes on the timeline. Choose it again to hide them. [Why that helps](export-modes.md#why-keyframes-matter).
 - **Snapshot**, the last button under the video, saves the current frame as a picture next to your video.
 - **Batch Process Files** and **Batch Queue Manager** work through many videos, one after another. [Read more](batch-and-queue.md).
 

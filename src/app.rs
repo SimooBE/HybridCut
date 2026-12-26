@@ -24,7 +24,7 @@ use crate::components::timeline::Timeline;
 use crate::components::video_player::VideoPlayer;
 use crate::media::probe::probe_video;
 use crate::state::{
-    add_recent_item_to_list, get_clip_color,
+    add_recent_item_to_list, get_clip_color, THEME_CLIP_COLOR,
     load_recent_items, CutJob, ExportSettings, HelpModalType, ModalType, ProjectData, RecentItem, Segment,
     ChapterMetadata, StreamMetadata, ThumbnailItem, ToastNotification, VideoMetadata,
 };
@@ -288,7 +288,7 @@ async fn load_video_path(
                 "if (window.__hybridcutTimeline && window.__hybridcutTimeline.resetForNewMedia) { window.__hybridcutTimeline.resetForNewMedia(); }",
             );
 
-            let initial_seg = Segment::new("seg-1", "Clip 1", 0.0, dur, get_clip_color(0));
+            let initial_seg = Segment::new("seg-1", "Clip 1", 0.0, dur, THEME_CLIP_COLOR);
             segments.set(vec![initial_seg]);
             active_segment_id.set(Some("seg-1".to_string()));
 
@@ -1955,13 +1955,14 @@ pub fn App() -> Element {
 
     let mut keyframes_scanning = use_signal(|| false);
     let mut auto_keyframes = use_signal(|| None::<(String, Vec<f64>)>);
+    let mut show_keyframes = use_signal(|| false);
     let kf_scan_progress = use_signal(|| 0.0f64);
     let mut kf_scan_cancel = use_signal(|| std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
     let kf_scan_target = use_memo(move || {
         metadata.read().as_ref().and_then(|m| {
             let has_video = !m.video_codec.is_empty() && m.video_codec != "none";
             let is_url = m.file_path.starts_with("http://") || m.file_path.starts_with("https://");
-            if has_video && !is_url {
+            if has_video && (!is_url || *show_keyframes.read()) {
                 Some((m.file_path.clone(), m.duration))
             } else {
                 None
@@ -2808,7 +2809,7 @@ pub fn App() -> Element {
                     "Clip 1",
                     0.0,
                     meta.duration,
-                    get_clip_color(0),
+                    THEME_CLIP_COLOR,
                 );
                 active_segment_id.set(Some(full_clip.id.clone()));
                 selected_segment_ids.set(vec![full_clip.id.clone()]);
@@ -2954,7 +2955,7 @@ pub fn App() -> Element {
                     "Clip 1",
                     0.0,
                     total_duration,
-                    get_clip_color(0),
+                    THEME_CLIP_COLOR,
                 );
                 active_segment_id.set(Some(full_clip.id.clone()));
                 selected_segment_ids.set(vec![full_clip.id.clone()]);
@@ -3075,7 +3076,7 @@ pub fn App() -> Element {
                 "Clip 1",
                 0.0,
                 meta.duration,
-                get_clip_color(0),
+                THEME_CLIP_COLOR,
             );
             active_segment_id.set(Some(full_clip.id.clone()));
             selected_segment_ids.set(vec![full_clip.id.clone()]);
@@ -4056,6 +4057,7 @@ pub fn App() -> Element {
     let mut close_video_now = move || {
         let _ = eval("var v = document.getElementById('hybridcut-video'); if (v) v.pause();");
         metadata.set(None);
+        show_keyframes.set(false);
         detected_audio_channel_issue.set(None);
         is_audio_channel_banner_dismissed.set(false);
         segments.set(Vec::new());
@@ -4269,6 +4271,11 @@ pub fn App() -> Element {
             },
             Header {
                 metadata: metadata.read().clone(),
+                show_keyframes: *show_keyframes.read(),
+                on_toggle_keyframes: move |_| {
+                    let on = *show_keyframes.peek();
+                    show_keyframes.set(!on);
+                },
                 current_project_path: current_project_path.read().clone(),
                 recent_items: recent_items.read().clone(),
                 queue_count: export_queue.read().len(),
@@ -4409,7 +4416,7 @@ pub fn App() -> Element {
                         let mut last_id = None;
                         if untouched || segs.is_empty() {
                             if segs.is_empty() {
-                                segs.push(Segment::new("seg-1", "Clip 1", 0.0, new_total, get_clip_color(0)));
+                                segs.push(Segment::new("seg-1", "Clip 1", 0.0, new_total, THEME_CLIP_COLOR));
                             } else {
                                 segs[0].end = new_total;
                             }
@@ -4824,6 +4831,11 @@ pub fn App() -> Element {
                         div { class: "shrink-0",
                             Timeline {
                                 metadata: metadata.read().clone(),
+                                keyframes: if *show_keyframes.read() {
+                                    auto_keyframes.read().as_ref().map(|(_, list)| list.clone()).unwrap_or_default()
+                                } else {
+                                    Vec::new()
+                                },
                                 duration: metadata.read().as_ref().map(|m| m.duration).unwrap_or(1.0),
                                 current_time: current_time,
                                 fps: metadata.read().as_ref().map(|m| m.fps).unwrap_or(30.0),
@@ -4929,7 +4941,7 @@ pub fn App() -> Element {
                                     r#type: "button",
                                     onclick: move |_| {
                                         let dur = metadata.peek().as_ref().map(|m| m.duration).unwrap_or(0.0);
-                                        segments.set(vec![Segment::new("seg-1", "Clip 1", 0.0, dur, get_clip_color(0))]);
+                                        segments.set(vec![Segment::new("seg-1", "Clip 1", 0.0, dur, THEME_CLIP_COLOR)]);
                                         active_segment_id.set(Some("seg-1".to_string()));
                                         selected_segment_ids.set(vec!["seg-1".to_string()]);
                                         rotate_deg.set(0);
@@ -5217,22 +5229,6 @@ pub fn App() -> Element {
                 }
             }
 
-            if *active_modal.read() == ModalType::KeyframeScan {
-                if let Some(meta) = metadata.read().as_ref() {
-                    crate::tools::keyframes::KeyframeScanModal {
-                        video_path: meta.file_path.clone(),
-                        duration: meta.duration,
-                        existing: meta.keyframes.clone(),
-                        on_scanned: move |kfs: Vec<f64>| {
-                            if let Some(m) = metadata.write().as_mut() {
-                                m.keyframes = kfs;
-                            }
-                        },
-                        on_close: move |_| active_modal.set(ModalType::None),
-                    }
-                }
-            }
-
             if *active_modal.read() == ModalType::BlackFreezeDetect {
                 if let Some(meta) = metadata.read().as_ref() {
                     crate::tools::detection::BlackFreezeDetectModal {
@@ -5264,9 +5260,8 @@ pub fn App() -> Element {
 
             if *active_modal.read() == ModalType::AudioSync {
                 if let Some(meta) = metadata.read().as_ref() {
-                    crate::tools::audio::AudioSyncModal {
-                        video_path: meta.file_path.clone(),
-                        metadata: Some(meta.clone()),
+                    crate::tools::sync::SyncModal {
+                        video: meta.clone(),
                         on_close: move |_| active_modal.set(ModalType::None),
                     }
                 }

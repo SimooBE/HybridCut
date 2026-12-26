@@ -35,6 +35,8 @@ pub fn Timeline(
     #[props(default)]
     on_request_waveform: Option<EventHandler<()>>,
     #[props(default)]
+    keyframes: Vec<f64>,
+    #[props(default)]
     thumbnails: Vec<ThumbnailItem>,
     #[props(default = false)]
     thumbnails_loading: bool,
@@ -341,7 +343,6 @@ pub fn Timeline(
         });
     });
 
-    let keyframes = meta_ref.map(|m| m.keyframes.clone()).unwrap_or_default();
     let has_keyframes = keyframes.len() > 1;
 
     let film_btn_class = if *timeline_view.read() == "thumbnails" {
@@ -562,7 +563,7 @@ pub fn Timeline(
                                 let is_narrow = approx_px_width < 22.0;
 
                                 let is_active = active_segment_id.as_deref() == Some(&seg.id);
-                                let seg_color = if seg.color.is_empty() { "#14b8a6" } else { &seg.color };
+                                let seg_color = crate::state::clip_css_color(&seg.color);
                                 let seg_id = seg.id.clone();
                                 let clip_name = if seg.name.is_empty() { format!("Clip {}", idx + 1) } else { seg.name.clone() };
                                 let seg_title = format!("{} ({})", clip_name, format_timecode(pos.duration, false));
@@ -629,6 +630,8 @@ pub fn Timeline(
     }
 }
 
+const MOST_MARKERS: usize = 8000;
+
 #[component]
 fn KeyframeMarkers(
     keyframes: Vec<f64>,
@@ -647,14 +650,14 @@ fn KeyframeMarkers(
         div {
             class: "absolute inset-x-0 bottom-0 h-3 pointer-events-none",
             style: "z-index: 35;",
-            for (idx, &kf_time) in keyframes.iter().enumerate() {
+            for (idx, &kf_time) in keyframes.iter().enumerate().step_by(keyframes.len() / MOST_MARKERS + 1) {
                 {
                     let pct = (kf_time / duration) * 100.0;
                     if pct >= 0.0 && pct <= 100.0 {
                         let tooltip = if is_keyframe_mode {
                             format!("Keyframe #{}: {} (Click to snap In/Out marker)", idx, format_timecode(kf_time, true))
                         } else {
-                            format!("Keyframe (I-Frame): {}", format_timecode(kf_time, true))
+                            format!("Keyframe: {}", format_timecode(kf_time, true))
                         };
                         let marker_class = if is_keyframe_mode {
                             "w-1.5 h-3 bg-amber-400 hover:h-5 hover:w-2 hover:bg-amber-300"
