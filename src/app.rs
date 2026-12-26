@@ -13,7 +13,6 @@ use crate::components::modals::command_history_modal::CommandHistoryModal;
 use crate::components::modals::help_modal::HelpModal;
 use crate::components::modals::open_url_modal::OpenUrlModal;
 use crate::components::modals::queue_modal::QueueModal;
-use crate::components::modals::quick_actions_modal::QuickActionsModal;
 use crate::components::modals::remove_clips_modal::RemoveClipsModal;
 use crate::components::modals::settings_modal::SettingsModal;
 use crate::components::modals::update_modal::UpdateModal;
@@ -1334,7 +1333,6 @@ fn create_cut_job_from_state(
         .as_millis() as u64;
 
     // The export panel no longer offers loudness normalization; ignore a stale saved value.
-    // (Quick Actions' Loudness step builds its own job and still uses it.)
     let mut settings = settings.clone();
     settings.normalize_audio = false;
 
@@ -5188,7 +5186,7 @@ pub fn App() -> Element {
                 BatchModal {
                     default_export_dir: app_settings.read().default_export_dir.clone(),
                     on_close: move |_| active_modal.set(ModalType::None),
-                    on_add_jobs: move |(items, start_now): (Vec<crate::components::modals::batch_modal::BatchItem>, bool)| {
+                    on_add_jobs: move |(items, start_now, stay_open): (Vec<crate::components::modals::batch_modal::BatchItem>, bool, bool)| {
                         let def_dir = app_settings.read().default_export_dir.clone();
                         let mut q = export_queue.read().clone();
                         for (i, (meta, settings, segs)) in items.iter().enumerate() {
@@ -5198,7 +5196,10 @@ pub fn App() -> Element {
                             q.push(job);
                         }
                         export_queue.set(q);
-                        active_modal.set(ModalType::Queue);
+                        // With skipped files the batch window stays, to show which ones and why.
+                        if !stay_open {
+                            active_modal.set(ModalType::Queue);
+                        }
                         if start_now {
                             is_queue_paused.set(false);
                             crate::media::cutter::resume_active_cut();
@@ -5297,30 +5298,6 @@ pub fn App() -> Element {
                     on_retry_failed: on_retry_failed,
                     on_retry_all: on_retry_all,
                     on_close: move |_| active_modal.set(ModalType::None),
-                }
-            }
-
-            if *active_modal.read() == ModalType::QuickActions {
-                if let Some(meta) = metadata.read().as_ref() {
-                    QuickActionsModal {
-                        metadata: meta.clone(),
-                        current_timeline_segments: segments.read().clone(),
-                        on_apply: move |(new_segs, rot_deg): (Vec<Segment>, i32)| {
-                            if rot_deg != 0 {
-                                rotate_deg.set(rot_deg);
-                            }
-                            if !new_segs.is_empty() {
-                                if let Some(first) = new_segs.first() {
-                                    active_segment_id.set(Some(first.id.clone()));
-                                    current_time.set(first.start);
-                                }
-                                record_history_fn(segments, history_past, history_future);
-                                segments.set(new_segs);
-                            }
-                            set_toast("Applied Quick Action results to timeline".to_string(), false, toast);
-                        },
-                        on_close: move |_| active_modal.set(ModalType::None),
-                    }
                 }
             }
 

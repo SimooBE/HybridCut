@@ -8,20 +8,21 @@ Two features save you time when you have a lot to do:
 ## Change many videos at once
 
 1. Choose **Tools > Batch Process Files**.
-2. Click **Add files** and pick your videos.
-3. Click **Add a change** and choose what to do. You can add more than one.
+2. Click **Add Files** and pick your videos.
+3. Under **Changes**, choose what to do. You can choose more than one.
 4. Choose where to save, and click **Start**.
 
 | Change | What it does | Speed |
 | :--- | :--- | :--- |
-| **Cut the start / end** | Removes the same intro or outro from every video | Fast. A little slower with **Frame-exact**. |
-| **Rotate / flip** | Turns or mirrors every video | Rotating is fast. Flipping re-encodes. |
-| **Remove the audio** | Saves every video without sound | Fast |
-| **Change the format** | For example MKV to MP4 | Fast |
+| **Cut the start and end** | Removes the same intro or outro from every video | Fast. A little slower with **Exact**. |
+| **Rotate** | Turns every video | Fast |
+| **Flip** | Mirrors every video | Slower, because it re-encodes |
+| **Format** | For example MKV to MP4 | Fast |
+| **Remove the sound** | Saves every video without sound | Fast |
 
 Your originals stay as they are. The new files get `_edited` at the end of their name, unless you choose another one.
 
-If a video can't be used, it is listed under **Skipped** and the others continue.
+If a video can't be used, the others continue. The window stays open and shows it under **Skipped**, with the reason.
 
 > [!TIP]
 > Try your changes on one video first. When it looks right, add the rest.

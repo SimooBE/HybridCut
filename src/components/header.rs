@@ -878,19 +878,10 @@ pub fn Header(
 
                     if *active_menu.read() == OpenMenu::Tools {
                         div { class: "absolute top-full left-0 mt-1 min-w-[280px] bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl py-0 overflow-hidden text-[13px] text-zinc-200 z-50 whitespace-nowrap",
-                            button {
-                                r#type: "button",
-                                disabled: !has_file,
-                                class: "w-full flex items-center justify-between px-3.5 pt-2.5 pb-2 rounded-t-xl hover:bg-teal-500/15 hover:text-teal-200 disabled:opacity-40 text-left transition cursor-pointer",
-                                onclick: move |_| open_tool(crate::state::ModalType::QuickActions),
-                                span { "Quick Actions..." }
-                            }
-                            div { class: "h-px bg-zinc-800 my-0.5" }
-
                             // Batch Process Files (no video needs to be open)
                             button {
                                 r#type: "button",
-                                class: "w-full flex items-center justify-between px-3.5 py-2 hover:bg-teal-500/15 hover:text-teal-200 text-left transition cursor-pointer",
+                                class: "w-full flex items-center justify-between px-3.5 pt-2.5 pb-2 rounded-t-xl hover:bg-teal-500/15 hover:text-teal-200 text-left transition cursor-pointer",
                                 onclick: move |_| open_tool(crate::state::ModalType::BatchProcess),
                                 span { "Batch Process Files..." }
                             }
@@ -1116,7 +1107,7 @@ pub fn Header(
             }
 
             // Right: queue, command history, theme, settings (icon buttons).
-            // Export and Quick Actions live in the bottom Export button and the Tools menu.
+            // Export lives in the bottom Export button.
             div { class: "flex items-center gap-1",
                 {quick_export}
 

@@ -5,7 +5,6 @@ pub mod help_modal;
 pub mod open_url_modal;
 pub mod paste_ranges_modal;
 pub mod queue_modal;
-pub mod quick_actions_modal;
 pub mod remove_clips_modal;
 pub mod settings_modal;
 pub mod update_modal;

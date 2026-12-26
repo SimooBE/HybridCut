@@ -944,7 +944,6 @@ pub enum ModalType {
     CreateClips,
     RemoveClips,
     PasteRanges,
-    QuickActions,
     ExportClipList,
     BatchProcess,
 }

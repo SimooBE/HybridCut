@@ -1,4 +1,6 @@
+use crate::components::modals::settings_modal::general_tab::{Choice, Toggle};
 use crate::state::{ExportSettings, Segment, StreamMetadata, VideoMetadata};
+use crate::tools::modal::{options, Row};
 use dioxus::prelude::*;
 
 const VIDEO_EXTS: [&str; 16] = [
@@ -95,12 +97,19 @@ pub fn probe_metadata(path: &str) -> Result<VideoMetadata, String> {
     })
 }
 
-fn parse_secs(text: &str) -> f64 {
-    let t = text.trim();
+/// Seconds from "90", "2.5", "2,5" or "00:01:30". Empty is 0, None when it isn't a time.
+fn parse_secs(text: &str) -> Option<f64> {
+    let t = text.trim().replace(',', ".");
+    if t.is_empty() {
+        return Some(0.0);
+    }
+    if !t.chars().all(|c| c.is_ascii_digit() || c == ':' || c == '.') {
+        return None;
+    }
     if t.contains(':') {
-        crate::time_utils::parse_timecode(t, 30.0).max(0.0)
+        Some(crate::time_utils::parse_timecode(&t, 30.0).max(0.0))
     } else {
-        t.parse::<f64>().unwrap_or(0.0).max(0.0)
+        t.parse::<f64>().ok()
     }
 }
 
@@ -153,21 +162,17 @@ fn settings_for(c: &BatchChanges) -> ExportSettings {
 pub fn BatchModal(
     default_export_dir: String,
     on_close: EventHandler<()>,
-    /// The jobs, and whether to start the queue now.
-    on_add_jobs: EventHandler<(Vec<BatchItem>, bool)>,
+    /// The jobs, whether to start the queue now, and whether this window stays open.
+    on_add_jobs: EventHandler<(Vec<BatchItem>, bool, bool)>,
 ) -> Element {
     let mut files = use_signal(Vec::<String>::new);
-    let mut do_trim = use_signal(|| false);
     let mut trim_start = use_signal(|| "0".to_string());
     let mut trim_end = use_signal(|| "0".to_string());
     let mut trim_exact = use_signal(|| false);
-    let mut do_rotate = use_signal(|| false);
-    let mut rotate_deg = use_signal(|| 90i32);
+    let mut rotate_deg = use_signal(|| 0i32);
     let mut flip = use_signal(|| "none".to_string());
-    let mut do_mute = use_signal(|| false);
-    let mut do_format = use_signal(|| false);
-    let mut container = use_signal(|| "mp4".to_string());
-    let mut menu_open = use_signal(|| false);
+    let mut remove_audio = use_signal(|| false);
+    let mut container = use_signal(|| "same".to_string()); // "same" | "mp4" | "mkv" | "mov"
     let mut next_to_source = use_signal(|| true);
     let start_dir = default_export_dir.clone();
     let mut out_dir = use_signal(move || {
@@ -182,6 +187,7 @@ pub fn BatchModal(
     let mut name_pattern = use_signal(|| "{name}_edited".to_string());
     let mut busy = use_signal(|| None::<(usize, usize)>);
     let mut problems = use_signal(Vec::<String>::new);
+    let mut queued = use_signal(|| 0usize);
 
     let on_add_files = move |_| {
         spawn(async move {
@@ -211,21 +217,20 @@ pub fn BatchModal(
         });
     };
 
-    let trim_values = (parse_secs(&trim_start.read()), parse_secs(&trim_end.read()));
-    let rotate_active = *do_rotate.read() && (*rotate_deg.read() != 0 || *flip.read() != "none");
+    let (cut_start, cut_end) = (parse_secs(&trim_start.read()), parse_secs(&trim_end.read()));
+    let bad_time = cut_start.is_none() || cut_end.is_none();
+    let (cut_start, cut_end) = (cut_start.unwrap_or(0.0), cut_end.unwrap_or(0.0));
+    let cuts = cut_start > 0.0 || cut_end > 0.0;
     let changes = BatchChanges {
-        trim: if *do_trim.read() && (trim_values.0 > 0.0 || trim_values.1 > 0.0) {
-            Some((trim_values.0, trim_values.1, *trim_exact.read()))
-        } else {
-            None
-        },
-        rotate_deg: if rotate_active { *rotate_deg.read() } else { 0 },
-        flip: if rotate_active { flip.read().clone() } else { "none".to_string() },
-        remove_audio: *do_mute.read(),
-        container: if *do_format.read() { Some(container.read().clone()) } else { None },
+        trim: if cuts { Some((cut_start, cut_end, *trim_exact.read())) } else { None },
+        rotate_deg: *rotate_deg.read(),
+        flip: flip.read().clone(),
+        remove_audio: *remove_audio.read(),
+        container: Some(container.read().clone()).filter(|c| c != "same"),
     };
-    let has_change = changes.trim.is_some()
-        || rotate_active
+    let has_change = cuts
+        || changes.rotate_deg != 0
+        || changes.flip != "none"
         || changes.remove_audio
         || changes.container.is_some();
 
@@ -243,6 +248,7 @@ pub fn BatchModal(
         spawn(async move {
             let mut items: Vec<BatchItem> = Vec::new();
             let mut errs: Vec<String> = Vec::new();
+            let mut skipped: Vec<String> = Vec::new();
             for (i, path) in list.iter().enumerate() {
                 busy.set(Some((i, list.len())));
                 let p = path.clone();
@@ -254,14 +260,20 @@ pub fn BatchModal(
                     .await
                     .unwrap_or_else(|_| Err("couldn't be read".to_string()))
                 {
-                    Err(e) => errs.push(format!("{}: {}", name, e)),
+                    Err(e) => {
+                        // The program's own text ("moov atom not found") says nothing to the user.
+                        let reason = if e == "no video track" { "there is no video in this file" } else { "this file can't be opened as a video" };
+                        errs.push(format!("{}: {}", name, reason));
+                        skipped.push(path.clone());
+                    }
                     Ok(meta) => {
                         let (start, end) = match changes.trim {
                             Some((a, b, _)) => (a, meta.duration - b),
                             None => (0.0, meta.duration),
                         };
                         if end - start < 0.1 {
-                            errs.push(format!("{}: nothing left after cutting ({:.1} s long)", name, meta.duration));
+                            errs.push(format!("{}: only {:.1} seconds long, so nothing is left after cutting", name, meta.duration));
+                            skipped.push(path.clone());
                             continue;
                         }
                         let mut s = settings_for(&changes);
@@ -277,10 +289,12 @@ pub fn BatchModal(
             }
             busy.set(None);
             problems.set(errs.clone());
+            queued.set(items.len());
             if !items.is_empty() {
-                on_add_jobs.call((items, start_now));
-                if errs.is_empty() {
-                    on_close.call(());
+                on_add_jobs.call((items, start_now, !errs.is_empty()));
+                if !errs.is_empty() {
+                    // The others are in the queue: starting again must not make them twice.
+                    files.set(skipped);
                 }
             }
         });
@@ -299,23 +313,25 @@ pub fn BatchModal(
         .map(|(done, total)| format!("Reading files {} of {}...", done + 1, total))
         .unwrap_or_default();
     let is_busy = busy.read().is_some();
-    let can_run = count > 0 && has_change && !is_busy && (*next_to_source.read() || !out_dir.read().trim().is_empty());
-    let footer_hint = if count == 0 {
-        "Add the videos to change."
+    let can_run = count > 0 && has_change && !bad_time && !is_busy && (*next_to_source.read() || !out_dir.read().trim().is_empty());
+    let footer_hint = if bad_time {
+        "Enter a time like 90 or 00:01:30".to_string()
+    } else if !problems.read().is_empty() {
+        match *queued.read() {
+            0 => String::new(),
+            1 => "1 video is in the queue".to_string(),
+            n => format!("{} videos are in the queue", n),
+        }
+    } else if count == 0 {
+        "Add the videos to change".to_string()
     } else if !has_change {
-        "Add at least one change."
+        "Choose at least one change".to_string()
     } else {
-        ""
+        String::new()
     };
-    let field = "bg-zinc-900 border border-zinc-700 rounded-md px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-teal-500";
+    let field = "h-7 bg-zinc-900 border border-zinc-700 rounded-md px-2 text-xs text-zinc-100 focus:outline-none focus:border-teal-500";
     let label = "text-[12px] font-semibold text-zinc-100";
-    let change_title = "text-[12px] font-semibold text-zinc-100";
-    let sub = "pt-1.5 flex items-center gap-2 flex-wrap text-zinc-400";
-    let menu_item = "w-full text-left px-3 py-1.5 text-xs text-zinc-200 hover:bg-teal-500/15 hover:text-teal-200 cursor-pointer";
-    let remove_btn = "p-1 text-zinc-500 hover:text-zinc-100 hover:bg-zinc-800 rounded-md cursor-pointer";
-    let any_added = *do_trim.read() || *do_rotate.read() || *do_mute.read() || *do_format.read();
-    let all_added = *do_trim.read() && *do_rotate.read() && *do_mute.read() && *do_format.read();
-    let note = "text-[11px] text-zinc-500";
+    let button = "px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded-md text-xs font-medium transition cursor-pointer shrink-0";
     let secondary = "px-4 py-1.5 text-xs font-medium text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 rounded-md transition-colors cursor-pointer";
     let primary = if can_run {
         "px-4 py-1.5 rounded-md text-xs font-semibold transition-colors bg-[#e2ff22] hover:bg-[#a7cb12] text-black cursor-pointer"
@@ -323,7 +339,7 @@ pub fn BatchModal(
         "px-4 py-1.5 rounded-md text-xs font-semibold bg-zinc-800 text-zinc-500 cursor-not-allowed"
     };
     let secondary_run = if can_run { secondary } else { "px-4 py-1.5 text-xs font-medium text-zinc-600 rounded-md cursor-not-allowed" };
-    let status_text = if !busy_text.is_empty() { busy_text.clone() } else { footer_hint.to_string() };
+    let status_text = if !busy_text.is_empty() { busy_text.clone() } else { footer_hint };
     let changes_queue = changes.clone();
     let changes_start = changes.clone();
 
@@ -336,33 +352,45 @@ pub fn BatchModal(
                 }
             },
             div {
-                class: "bg-[#18191d] border border-zinc-800 rounded-lg w-full shadow-2xl overflow-hidden flex flex-col",
-                style: "max-width: 640px; max-height: 90vh;",
-                onclick: move |e| {
-                    e.stop_propagation();
-                    menu_open.set(false);
-                },
-                div { class: "px-6 py-4 border-b border-zinc-800",
-                    h2 { class: "text-sm font-semibold text-zinc-100", "Batch process files" }
-                    p { class: "text-[12px] text-zinc-400 mt-1", "Apply the same changes to many videos. Each video is saved as a new file through the export queue." }
+                class: "bg-[#18191d] border border-zinc-700/80 rounded-xl w-full max-w-2xl max-h-[90vh] shadow-2xl overflow-hidden flex flex-col",
+                onclick: move |e| e.stop_propagation(),
+                div { class: "px-5 py-3.5 border-b border-zinc-800 bg-[#15161a] flex items-center justify-between shrink-0",
+                    div {
+                        h2 { class: "text-sm font-semibold text-zinc-100", "Batch Process Files" }
+                        p { class: "text-[11px] text-zinc-500 mt-0.5", "Make the same changes to many videos. The originals stay as they are." }
+                    }
+                    button {
+                        r#type: "button",
+                        title: "Close (Esc)",
+                        disabled: is_busy,
+                        onclick: move |_| on_close.call(()),
+                        class: "w-7 h-7 flex items-center justify-center text-zinc-400 hover:text-white hover:bg-zinc-800 rounded-md transition cursor-pointer",
+                        {x_icon()}
+                    }
                 }
-                div { class: "px-6 py-4 overflow-y-auto space-y-5 text-xs",
+                div { class: "p-5 overflow-y-auto space-y-4 text-xs",
                     div { class: "space-y-2",
                         div { class: "flex items-center justify-between",
-                            p { class: "{label}", if count == 0 { "1. Videos" } else { "1. Videos ({count})" } }
+                            p { class: "{label}", if count == 0 { "Videos" } else { "Videos ({count})" } }
                             div { class: "flex gap-1",
                                 if count > 0 {
-                                    button { r#type: "button", onclick: move |_| files.set(Vec::new()), class: "{secondary}", "Clear" }
+                                    button { r#type: "button", onclick: move |_| { files.set(Vec::new()); problems.set(Vec::new()); }, class: "{secondary}", "Clear" }
                                 }
-                                button { r#type: "button", onclick: on_add_files, class: "px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded-md text-xs font-medium transition cursor-pointer", "Add files..." }
+                                button { r#type: "button", onclick: on_add_files, class: "{button}", "Add Files" }
                             }
                         }
-                        if count == 0 {
-                            p { class: "text-[11px] text-zinc-500 border border-dashed border-zinc-700 rounded-md px-3 py-4 text-center", "No videos yet. Use Add files to choose them." }
-                        } else {
-                            div { class: "border border-zinc-800 rounded-md divide-y divide-zinc-800 max-h-48 overflow-y-auto",
+                        if !problems.read().is_empty() {
+                            div { class: "border border-zinc-800 rounded-md px-4 py-2.5 space-y-1 select-text",
+                                p { class: "text-[12px] font-semibold text-rose-300", "Skipped" }
+                                for p in problems.read().iter() {
+                                    p { class: "text-[11px] text-zinc-300 break-words", "{p}" }
+                                }
+                            }
+                        }
+                        if count > 0 {
+                            div { class: "border border-zinc-800 rounded-md divide-y divide-zinc-800 max-h-32 overflow-y-auto",
                                 for (i, (f, fname)) in file_list.iter().enumerate() {
-                                    div { key: "{f}", class: "flex items-center justify-between gap-2 px-3 py-1.5",
+                                    div { key: "{f}", class: "flex items-center justify-between gap-2 px-4 py-1.5",
                                         span { class: "text-[12px] text-zinc-300 truncate", title: "{f}", "{fname}" }
                                         button {
                                             r#type: "button",
@@ -375,10 +403,7 @@ pub fn BatchModal(
                                                 files.set(l);
                                             },
                                             class: "p-1 text-zinc-500 hover:text-zinc-100 rounded-md cursor-pointer shrink-0",
-                                            svg { class: "w-3.5 h-3.5", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", stroke_linecap: "round", stroke_linejoin: "round",
-                                                line { x1: "18", y1: "6", x2: "6", y2: "18" }
-                                                line { x1: "6", y1: "6", x2: "18", y2: "18" }
-                                            }
+                                            {x_icon()}
                                         }
                                     }
                                 }
@@ -387,152 +412,78 @@ pub fn BatchModal(
                     }
 
                     div { class: "space-y-2",
-                        div { class: "flex items-center justify-between",
-                            p { class: "{label}", "2. Changes" }
-                            div { class: "relative",
-                                button {
-                                    r#type: "button",
-                                    disabled: all_added,
-                                    onclick: move |e| {
-                                        e.stop_propagation();
-                                        let open = *menu_open.read();
-                                        menu_open.set(!open);
-                                    },
-                                    class: if all_added { "px-3 py-1.5 bg-zinc-800 text-zinc-500 rounded-md text-xs font-medium cursor-not-allowed flex items-center gap-1.5" } else { "px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded-md text-xs font-medium transition cursor-pointer flex items-center gap-1.5" },
-                                    "Add a change"
-                                    svg { class: "w-3 h-3", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", stroke_linecap: "round", stroke_linejoin: "round",
-                                        polyline { points: "6 9 12 15 18 9" }
-                                    }
-                                }
-                                if *menu_open.read() {
-                                    div { class: "absolute right-0 top-full mt-1 bg-zinc-900 border border-zinc-700 rounded-lg shadow-2xl py-1 z-50",
-                                        style: "width: 14rem;",
-                                        onclick: move |e| e.stop_propagation(),
-                                        if !*do_trim.read() {
-                                            button { r#type: "button", class: "{menu_item}", onclick: move |_| { do_trim.set(true); menu_open.set(false); }, "Cut the start / end" }
-                                        }
-                                        if !*do_rotate.read() {
-                                            button { r#type: "button", class: "{menu_item}", onclick: move |_| { do_rotate.set(true); menu_open.set(false); }, "Rotate / flip" }
-                                        }
-                                        if !*do_mute.read() {
-                                            button { r#type: "button", class: "{menu_item}", onclick: move |_| { do_mute.set(true); menu_open.set(false); }, "Remove the audio" }
-                                        }
-                                        if !*do_format.read() {
-                                            button { r#type: "button", class: "{menu_item}", onclick: move |_| { do_format.set(true); menu_open.set(false); }, "Change the format" }
-                                        }
+                        p { class: "{label}", "Changes" }
+                        div { class: "border border-zinc-800 rounded-md divide-y divide-zinc-800",
+                            Row { label: "Cut the start and end", hint: "In seconds, or like 00:01:30",
+                                span { class: "text-zinc-400", "Start" }
+                                input { class: "w-20 {field}", value: "{trim_start}", oninput: move |e| trim_start.set(e.value()) }
+                                span { class: "text-zinc-400 ml-1", "End" }
+                                input { class: "w-20 {field}", value: "{trim_end}", oninput: move |e| trim_end.set(e.value()) }
+                            }
+                            if cuts {
+                                Row {
+                                    label: "How to cut",
+                                    hint: if *trim_exact.read() { "On the exact frame, a little slower" } else { "Can start a little earlier than you asked" },
+                                    Choice {
+                                        options: options(&[("fast", "Fast"), ("exact", "Exact")]),
+                                        value: if *trim_exact.read() { "exact" } else { "fast" },
+                                        on_change: move |v: String| trim_exact.set(v == "exact"),
                                     }
                                 }
                             }
-                        }
-                        if !any_added {
-                            p { class: "text-[11px] text-zinc-500 border border-dashed border-zinc-700 rounded-md px-3 py-4 text-center", "No changes yet. Use Add a change." }
-                        } else {
-                            div { class: "border border-zinc-800 rounded-md divide-y divide-zinc-800",
-                                if *do_trim.read() {
-                                    div { class: "px-3 py-2.5",
-                                        div { class: "flex items-center justify-between",
-                                            p { class: "{change_title}", "Cut the start / end" }
-                                            button { r#type: "button", title: "Remove this change", class: "{remove_btn}", onclick: move |_| do_trim.set(false), {x_icon()} }
-                                        }
-                                        div { class: "{sub}",
-                                            span { "Remove the first" }
-                                            input { class: "w-20 {field}", value: "{trim_start}", oninput: move |e| trim_start.set(e.value()) }
-                                            span { "and the last" }
-                                            input { class: "w-20 {field}", value: "{trim_end}", oninput: move |e| trim_end.set(e.value()) }
-                                            span { "seconds (or 00:01:30)" }
-                                        }
-                                        label { class: "pt-1.5 flex items-center gap-2 cursor-pointer text-zinc-400",
-                                            input { r#type: "checkbox", checked: *trim_exact.read(), onchange: move |e| trim_exact.set(e.value() == "true") }
-                                            "Frame-exact (Smart). Off: fast, cuts land on keyframes."
-                                        }
-                                    }
+                            Row { label: "Rotate",
+                                Choice {
+                                    options: options(&[("0", "Off"), ("270", "90\u{b0} left"), ("90", "90\u{b0} right"), ("180", "180\u{b0}")]),
+                                    value: rotate_deg.read().to_string(),
+                                    on_change: move |v: String| rotate_deg.set(v.parse().unwrap_or(0)),
                                 }
-                                if *do_rotate.read() {
-                                    div { class: "px-3 py-2.5",
-                                        div { class: "flex items-center justify-between",
-                                            p { class: "{change_title}", "Rotate / flip" }
-                                            button { r#type: "button", title: "Remove this change", class: "{remove_btn}", onclick: move |_| do_rotate.set(false), {x_icon()} }
-                                        }
-                                        div { class: "{sub}",
-                                            select {
-                                                class: "{field}",
-                                                value: "{rotate_deg}",
-                                                onchange: move |e| rotate_deg.set(e.value().parse().unwrap_or(0)),
-                                                option { value: "0", "No rotation" }
-                                                option { value: "90", "Rotate 90° right" }
-                                                option { value: "180", "Rotate 180°" }
-                                                option { value: "270", "Rotate 90° left" }
-                                            }
-                                            select {
-                                                class: "{field}",
-                                                value: "{flip}",
-                                                onchange: move |e| flip.set(e.value()),
-                                                option { value: "none", "No flip" }
-                                                option { value: "horizontal", "Flip horizontally" }
-                                                option { value: "vertical", "Flip vertically" }
-                                            }
-                                        }
-                                        p { class: "pt-1 {note}", "Rotating alone is instant. Flipping re-encodes the video." }
-                                    }
+                            }
+                            Row {
+                                label: "Flip",
+                                hint: if *flip.read() == "none" { "" } else { "Re-encodes the videos, so it takes longer" },
+                                Choice {
+                                    options: options(&[("none", "Off"), ("horizontal", "Left to right"), ("vertical", "Upside down")]),
+                                    value: flip.read().clone(),
+                                    on_change: move |v| flip.set(v),
                                 }
-                                if *do_mute.read() {
-                                    div { class: "px-3 py-2.5 flex items-center justify-between",
-                                        p { class: "{change_title}", "Remove the audio" }
-                                        button { r#type: "button", title: "Remove this change", class: "{remove_btn}", onclick: move |_| do_mute.set(false), {x_icon()} }
-                                    }
+                            }
+                            Row { label: "Format",
+                                Choice {
+                                    options: options(&[("same", "Same"), ("mp4", "MP4"), ("mkv", "MKV"), ("mov", "MOV")]),
+                                    value: container.read().clone(),
+                                    on_change: move |v| container.set(v),
                                 }
-                                if *do_format.read() {
-                                    div { class: "px-3 py-2.5",
-                                        div { class: "flex items-center justify-between",
-                                            p { class: "{change_title}", "Change the format" }
-                                            button { r#type: "button", title: "Remove this change", class: "{remove_btn}", onclick: move |_| do_format.set(false), {x_icon()} }
-                                        }
-                                        div { class: "{sub}",
-                                            select {
-                                                class: "{field}",
-                                                value: "{container}",
-                                                onchange: move |e| container.set(e.value()),
-                                                option { value: "mp4", "MP4" }
-                                                option { value: "mkv", "MKV" }
-                                                option { value: "mov", "MOV" }
-                                            }
-                                            span { class: "{note}", "No re-encoding: fast and lossless." }
-                                        }
-                                    }
-                                }
+                            }
+                            Row { label: "Remove the sound",
+                                Toggle { on: *remove_audio.read(), on_change: move |v| remove_audio.set(v) }
                             }
                         }
                     }
 
-                    div { class: "space-y-1.5",
-                        p { class: "{label}", "3. Save" }
-                        label { class: "flex items-center gap-2 cursor-pointer text-zinc-300",
-                            input { r#type: "checkbox", checked: *next_to_source.read(), onchange: move |e| next_to_source.set(e.value() == "true") }
-                            "Next to each original video"
-                        }
-                        if !*next_to_source.read() {
-                            div { class: "flex gap-2",
-                                input { class: "min-w-0 flex-1 {field}", value: "{out_dir}", oninput: move |e| out_dir.set(e.value()) }
-                                button { r#type: "button", onclick: on_browse, class: "shrink-0 px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded-md text-xs font-medium transition cursor-pointer", "Browse" }
+                    div { class: "space-y-2",
+                        p { class: "{label}", "Save" }
+                        div { class: "border border-zinc-800 rounded-md divide-y divide-zinc-800",
+                            Row { label: "Folder",
+                                Choice {
+                                    options: options(&[("source", "Next to each video"), ("other", "Another folder")]),
+                                    value: if *next_to_source.read() { "source" } else { "other" },
+                                    on_change: move |v: String| next_to_source.set(v == "source"),
+                                }
                             }
-                        }
-                        div { class: "flex items-center gap-2 pt-1",
-                            span { class: "text-zinc-400 shrink-0", "File name" }
-                            input { class: "min-w-0 flex-1 {field}", value: "{name_pattern}", oninput: move |e| name_pattern.set(e.value()) }
-                        }
-                        p { class: "{note}", "{{name}} is the original name. The originals are never changed or replaced." }
-                    }
-                    if !problems.read().is_empty() {
-                        div { class: "space-y-1",
-                            p { class: "text-[12px] font-semibold text-rose-400", "Skipped:" }
-                            for p in problems.read().iter() {
-                                p { class: "text-[11px] text-zinc-400 truncate", title: "{p}", "{p}" }
+                            if !*next_to_source.read() {
+                                div { class: "px-4 py-2.5 flex items-center gap-2",
+                                    input { class: "min-w-0 flex-1 {field}", value: "{out_dir}", oninput: move |e| out_dir.set(e.value()) }
+                                    button { r#type: "button", onclick: on_browse, class: "{button}", "Browse" }
+                                }
+                            }
+                            Row { label: "File name", hint: "{{name}} is the name of the original",
+                                input { class: "{field}", style: "width: 240px;", value: "{name_pattern}", oninput: move |e| name_pattern.set(e.value()) }
                             }
                         }
                     }
                 }
-                footer { class: "px-6 py-3 border-t border-zinc-800 bg-[#141519] flex items-center justify-between gap-2",
-                    span { class: "text-[11px] text-zinc-500", "{status_text}" }
+                footer { class: "px-5 py-3 border-t border-zinc-800 bg-[#15161a] shrink-0 flex items-center justify-between gap-2",
+                    span { class: "text-xs text-zinc-400 min-w-0", "{status_text}" }
                     div { class: "flex gap-2",
                         button { r#type: "button", disabled: is_busy, onclick: move |_| on_close.call(()), class: "{secondary}", "Cancel" }
                         button { r#type: "button", disabled: !can_run, onclick: move |_| run(false, changes_queue.clone()), class: "{secondary_run}", "Add to queue" }
@@ -550,6 +501,17 @@ mod tests {
 
     fn none() -> BatchChanges {
         BatchChanges { trim: None, rotate_deg: 0, flip: "none".into(), remove_audio: false, container: None }
+    }
+
+    #[test]
+    fn times_are_read_or_refused() {
+        assert_eq!(parse_secs("90"), Some(90.0));
+        assert_eq!(parse_secs("2,5"), Some(2.5));
+        assert_eq!(parse_secs(""), Some(0.0));
+        assert_eq!(parse_secs("00:01:30"), Some(90.0));
+        assert_eq!(parse_secs("abc"), None);
+        assert_eq!(parse_secs("-3"), None);
+        assert_eq!(parse_secs("1.2.3"), None);
     }
 
     #[test]
