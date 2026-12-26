@@ -9,7 +9,7 @@ use crate::state::Segment;
 use crate::time_utils::format_timecode;
 use crate::tools::modal::{Row, Slider, ToolProgressBar};
 
-const CLIP_PALETTE: [&str; 10] = [
+pub(super) const CLIP_PALETTE: [&str; 10] = [
     "#e2ff22", // Yellow
     "#00f0ff", // Cyan
     "#ff0055", // Magenta
@@ -42,13 +42,13 @@ fn scenes_from_changes(changes: &[(f64, f64)], sensitivity: f64, total_duration:
 }
 
 /// The number after `key` in a line of FFmpeg output.
-fn number_after(line: &str, key: &str) -> Option<f64> {
+pub(super) fn number_after(line: &str, key: &str) -> Option<f64> {
     let rest = &line[line.find(key)? + key.len()..];
     rest.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect::<String>().parse().ok()
 }
 
 /// Ends a running scan.
-fn stop_scan(cancelled: &AtomicBool, child_pid: &AtomicU32) {
+pub(super) fn stop_scan(cancelled: &AtomicBool, child_pid: &AtomicU32) {
     cancelled.store(true, Ordering::Relaxed);
     let pid = child_pid.swap(0, Ordering::Relaxed);
     if pid == 0 {

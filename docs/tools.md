@@ -38,7 +38,7 @@ Your original video is never changed.
 ## Tools that make clips
 
 > [!NOTE]
-> These tools replace your current clips. Press <kbd>Ctrl</kbd> + <kbd>Z</kbd> to get them back. To add to your clips instead, choose **Append** in Remove Silence.
+> These tools replace your current clips. Press <kbd>Ctrl</kbd> + <kbd>Z</kbd> to get them back.
 
 ### Remove Silence
 
@@ -46,11 +46,11 @@ Finds the quiet parts and makes clips of everything else.
 
 | Setting | What it means |
 | :--- | :--- |
-| **Silence threshold** | Anything quieter than this counts as silence |
-| **Minimum pause** | Shorter pauses are left alone |
-| **Speech padding** | Keeps a little extra around each sentence, so words are not cut off |
+| **Silent below** | Anything quieter than this counts as silence |
+| **Shortest pause** | Shorter pauses stay in the video |
+| **Extra time** | Keeps a little extra around each clip, so no word is cut off |
 
-Not finding enough? Raise the threshold or lower the minimum pause.
+You can move the sliders after the scan, and the list changes right away. Not finding enough? Move **Silent below** to the right, or choose a shorter pause.
 
 ### Scene Detection
 
