@@ -48,7 +48,7 @@ pub(super) fn number_after(line: &str, key: &str) -> Option<f64> {
 }
 
 /// Ends a running scan.
-pub(super) fn stop_scan(cancelled: &AtomicBool, child_pid: &AtomicU32) {
+pub fn stop_scan(cancelled: &AtomicBool, child_pid: &AtomicU32) {
     cancelled.store(true, Ordering::Relaxed);
     let pid = child_pid.swap(0, Ordering::Relaxed);
     if pid == 0 {

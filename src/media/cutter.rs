@@ -364,6 +364,82 @@ pub fn free_output_path(dir: &str, name: &str, ext: &str) -> PathBuf {
     first
 }
 
+/// Crop, rotation and flip as filters.
+pub fn frame_filters(settings: &crate::state::ExportSettings, metadata: &VideoMetadata) -> Vec<String> {
+    let mut filters: Vec<String> = Vec::new();
+    let has_crop = settings.aspect_ratio_crop != "original"
+        && settings.aspect_ratio_crop != "none"
+        && !settings.aspect_ratio_crop.is_empty();
+    if has_crop {
+        let src_w = if metadata.width > 0 { metadata.width as f64 } else { 1920.0 };
+        let src_h = if metadata.height > 0 { metadata.height as f64 } else { 1080.0 };
+        if settings.aspect_ratio_crop == "custom" && settings.custom_crop.is_some() {
+            let c = settings.custom_crop.as_ref().unwrap();
+            let crop_w = ((src_w * c.width / 2.0).floor() as i64 * 2).clamp(2, src_w as i64);
+            let crop_h = ((src_h * c.height / 2.0).floor() as i64 * 2).clamp(2, src_h as i64);
+            let crop_x = ((src_w * c.x / 2.0).floor() as i64 * 2).clamp(0, (src_w as i64 - crop_w).max(0));
+            let crop_y = ((src_h * c.y / 2.0).floor() as i64 * 2).clamp(0, (src_h as i64 - crop_h).max(0));
+            filters.push(format!("crop={}:{}:{}:{}", crop_w, crop_h, crop_x, crop_y));
+        } else {
+            let pan = settings.crop_position.clamp(0.0, 100.0);
+            let target_ratio = if settings.aspect_ratio_crop == "1:1" {
+                1.0
+            } else if settings.aspect_ratio_crop == "4:5" {
+                4.0 / 5.0
+            } else {
+                9.0 / 16.0
+            };
+            let src_ratio = src_w / src_h;
+            let (crop_w, crop_h, crop_x, crop_y) = if src_ratio > target_ratio {
+                let ch = src_h as i64;
+                let cw = ((src_h * target_ratio) / 2.0).floor() as i64 * 2;
+                let slack_x = (src_w as i64 - cw).max(0);
+                let cx = ((slack_x as f64 * (pan / 100.0)) / 2.0).floor() as i64 * 2;
+                let cy = 0;
+                (cw, ch, cx, cy)
+            } else {
+                let cw = src_w as i64;
+                let ch = ((src_w / target_ratio) / 2.0).floor() as i64 * 2;
+                let slack_y = (src_h as i64 - ch).max(0);
+                let cx = 0;
+                let cy = ((slack_y as f64 / 2.0) / 2.0).floor() as i64 * 2;
+                (cw, ch, cx, cy)
+            };
+            let crop_w = crop_w.clamp(2, src_w as i64);
+            let crop_h = crop_h.clamp(2, src_h as i64);
+            let crop_x = crop_x.clamp(0, (src_w as i64 - crop_w).max(0));
+            let crop_y = crop_y.clamp(0, (src_h as i64 - crop_h).max(0));
+            filters.push(format!("crop={}:{}:{}:{}", crop_w, crop_h, crop_x, crop_y));
+        }
+    }
+    if settings.rotate_deg != 0 {
+        match settings.rotate_deg {
+            90 => filters.push("transpose=1".to_string()),
+            180 => filters.push("transpose=2,transpose=2".to_string()),
+            270 => filters.push("transpose=2".to_string()),
+            _ => {}
+        }
+    }
+    if settings.flip == "horizontal" || settings.flip == "hflip" {
+        filters.push("hflip".to_string());
+    } else if settings.flip == "vertical" || settings.flip == "vflip" {
+        filters.push("vflip".to_string());
+    }
+    filters
+}
+
+/// Replaces "remove black borders" by the crop it stands for. True when there are borders.
+pub fn find_black_borders(settings: &mut crate::state::ExportSettings, source_file: &str, metadata: &VideoMetadata) -> bool {
+    if settings.aspect_ratio_crop != "black-borders" {
+        return false;
+    }
+    settings.custom_crop =
+        detect_black_border_crop(source_file, metadata.width, metadata.height, metadata.duration);
+    let found = settings.custom_crop.is_some();
+    settings.aspect_ratio_crop = if found { "custom" } else { "original" }.to_string();
+    found
+}
+
 /// Loudness normalization filter. loudnorm outputs 192 kHz audio, so it is resampled back to the
 /// source rate (otherwise AAC would come out at 96 kHz).
 fn loudnorm_filter(target_lufs: f64, metadata: &VideoMetadata) -> String {
@@ -3138,15 +3214,8 @@ where
     let segments = segments.as_slice();
 
     let mut settings = settings.clone();
-    if settings.aspect_ratio_crop == "black-borders" {
-        let detected = detect_black_border_crop(source_file, metadata.width, metadata.height, metadata.duration);
-        if let Some(crop) = detected {
-            settings.aspect_ratio_crop = "custom".to_string();
-            settings.custom_crop = Some(crop);
-            settings.mode = "accurate".to_string();
-        } else {
-            settings.aspect_ratio_crop = "original".to_string();
-        }
+    if find_black_borders(&mut settings, source_file, metadata) {
+        settings.mode = "accurate".to_string();
     }
 
     let ffmpeg_bin = get_ffmpeg_path();
@@ -3567,61 +3636,7 @@ where
             if start < 10.0 && shown_frame_time(source_file, start).is_some_and(|first| first > start + 0.001) {
                 vf_filters.push(format!("settb=AVTB,trim=end={:.6}", fine_offset + seg_duration - 0.0005));
             }
-            if has_crop {
-                let src_w = if metadata.width > 0 { metadata.width as f64 } else { 1920.0 };
-                let src_h = if metadata.height > 0 { metadata.height as f64 } else { 1080.0 };
-                if settings.aspect_ratio_crop == "custom" && settings.custom_crop.is_some() {
-                    let c = settings.custom_crop.as_ref().unwrap();
-                    let crop_w = ((src_w * c.width / 2.0).floor() as i64 * 2).clamp(2, src_w as i64);
-                    let crop_h = ((src_h * c.height / 2.0).floor() as i64 * 2).clamp(2, src_h as i64);
-                    let crop_x = ((src_w * c.x / 2.0).floor() as i64 * 2).clamp(0, (src_w as i64 - crop_w).max(0));
-                    let crop_y = ((src_h * c.y / 2.0).floor() as i64 * 2).clamp(0, (src_h as i64 - crop_h).max(0));
-                    vf_filters.push(format!("crop={}:{}:{}:{}", crop_w, crop_h, crop_x, crop_y));
-                } else {
-                    let pan = settings.crop_position.clamp(0.0, 100.0);
-                    let target_ratio = if settings.aspect_ratio_crop == "1:1" {
-                        1.0
-                    } else if settings.aspect_ratio_crop == "4:5" {
-                        4.0 / 5.0
-                    } else {
-                        9.0 / 16.0
-                    };
-                    let src_ratio = src_w / src_h;
-                    let (crop_w, crop_h, crop_x, crop_y) = if src_ratio > target_ratio {
-                        let ch = src_h as i64;
-                        let cw = ((src_h * target_ratio) / 2.0).floor() as i64 * 2;
-                        let slack_x = (src_w as i64 - cw).max(0);
-                        let cx = ((slack_x as f64 * (pan / 100.0)) / 2.0).floor() as i64 * 2;
-                        let cy = 0;
-                        (cw, ch, cx, cy)
-                    } else {
-                        let cw = src_w as i64;
-                        let ch = ((src_w / target_ratio) / 2.0).floor() as i64 * 2;
-                        let slack_y = (src_h as i64 - ch).max(0);
-                        let cx = 0;
-                        let cy = ((slack_y as f64 / 2.0) / 2.0).floor() as i64 * 2;
-                        (cw, ch, cx, cy)
-                    };
-                    let crop_w = crop_w.clamp(2, src_w as i64);
-                    let crop_h = crop_h.clamp(2, src_h as i64);
-                    let crop_x = crop_x.clamp(0, (src_w as i64 - crop_w).max(0));
-                    let crop_y = crop_y.clamp(0, (src_h as i64 - crop_h).max(0));
-                    vf_filters.push(format!("crop={}:{}:{}:{}", crop_w, crop_h, crop_x, crop_y));
-                }
-            }
-            if settings.rotate_deg != 0 {
-                match settings.rotate_deg {
-                    90 => vf_filters.push("transpose=1".to_string()),
-                    180 => vf_filters.push("transpose=2,transpose=2".to_string()),
-                    270 => vf_filters.push("transpose=2".to_string()),
-                    _ => {}
-                }
-            }
-            if settings.flip == "horizontal" || settings.flip == "hflip" {
-                vf_filters.push("hflip".to_string());
-            } else if settings.flip == "vertical" || settings.flip == "vflip" {
-                vf_filters.push("vflip".to_string());
-            }
+            vf_filters.extend(frame_filters(&settings, metadata));
             // 4:2:0 encoders fail on odd width/height (e.g. 1365x768 screen captures); pad by 1px
             // only when the source has odd dimensions and crop hasn't already enforced even sizing.
             if !has_crop

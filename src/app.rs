@@ -5419,12 +5419,17 @@ pub fn App() -> Element {
 
             if *active_modal.read() == ModalType::GifMaker {
                 if let Some(meta) = metadata.read().as_ref() {
-                    crate::tools::video::GifMakerModal {
-                        video_path: meta.file_path.clone(),
-                        video_fps: meta.fps,
-                        video_duration: meta.duration,
+                    crate::tools::gif::GifMakerModal {
+                        video: meta.clone(),
+                        edits: {
+                            let mut edits = export_settings.read().clone();
+                            edits.rotate_deg = *rotate_deg.read();
+                            edits.flip = flip_mode.read().clone();
+                            edits.aspect_ratio_crop = crop_mode.read().clone();
+                            edits
+                        },
                         active_segment: active_seg.clone(),
-                        default_export_dir: Some(app_settings.read().default_export_dir.clone()),
+                        export_dir: app_settings.read().default_export_dir.clone(),
                         on_close: move |_| active_modal.set(ModalType::None),
                     }
                 }

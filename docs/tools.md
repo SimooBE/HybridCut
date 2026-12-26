@@ -134,9 +134,11 @@ Saves the sound as its own file, from the entire video, the active clip or a par
 
 ### Export as GIF/WebP
 
-Turns the active clip into a moving image. WebP looks better and makes smaller files. Use GIF where WebP isn't accepted.
+Turns the selected clip into a moving picture without sound. WebP looks better and makes much smaller files. Use GIF where WebP isn't accepted. Crop, rotation, flip and color changes are included.
 
-Short clips work best. If the file is too big, lower the width or the frame rate.
+For the smoothest result, choose WebP and 60 frames per second. GIF stops at 50. If the video has fewer frames, **Smooth motion** draws the missing ones.
+
+Short clips work best. If the file is too big, choose a smaller width, fewer frames per second or a lower quality.
 
 ### Remux & Merge
 
