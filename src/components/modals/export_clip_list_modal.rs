@@ -5,7 +5,7 @@ const FORMATS: [(&str, &str, &str); 5] = [
     ("ranges_time", "Ranges (timecodes)", "Paste back with Paste Ranges → Seconds / Timecodes."),
     ("ranges_frames", "Ranges (frame numbers)", "Paste back with Paste Ranges → Frame numbers."),
     ("list", "Timestamps with names", "Readable list: start - end and the clip name."),
-    ("youtube", "YouTube chapters", "Chapter starts on the original video. YouTube needs the first chapter at 0:00, at least 3 chapters, each 10 seconds or longer."),
+    ("chapters", "Chapters", "The start time and name of each clip. The first line is always 0:00."),
     ("csv", "CSV (spreadsheet)", "Name, start, end and duration, as timecodes and in seconds."),
 ];
 
@@ -20,7 +20,7 @@ fn tc_s(sec: f64) -> String {
     format!("{:02}:{:02}:{:02}", t / 3600, (t / 60) % 60, t % 60)
 }
 
-fn yt(sec: f64) -> String {
+fn short_time(sec: f64) -> String {
     let t = sec.max(0.0).floor() as u64;
     if t >= 3600 {
         format!("{}:{:02}:{:02}", t / 3600, (t / 60) % 60, t % 60)
@@ -54,7 +54,7 @@ pub fn format_clip_list(segments: &[Segment], fps: f64, format: &str) -> String 
             .map(|s| format!("{} - {}  {}", tc_s(s.start), tc_s(s.end), s.name))
             .collect::<Vec<_>>()
             .join("\n"),
-        "youtube" => {
+        "chapters" => {
             let mut sorted: Vec<&Segment> = segments.iter().collect();
             sorted.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap_or(std::cmp::Ordering::Equal));
             let mut lines = Vec::new();
@@ -62,7 +62,7 @@ pub fn format_clip_list(segments: &[Segment], fps: f64, format: &str) -> String 
                 lines.push("0:00 Start".to_string());
             }
             for s in sorted {
-                lines.push(format!("{} {}", yt(s.start), s.name));
+                lines.push(format!("{} {}", short_time(s.start), s.name));
             }
             lines.join("\n")
         }
@@ -207,9 +207,9 @@ mod tests {
     }
 
     #[test]
-    fn youtube_starts_at_zero_and_sorts() {
+    fn chapters_start_at_zero_and_sorts() {
         let s = vec![seg("Second", 90.0, 120.0), seg("First", 15.0, 40.0)];
-        assert_eq!(format_clip_list(&s, 30.0, "youtube"), "0:00 Start\n0:15 First\n1:30 Second");
+        assert_eq!(format_clip_list(&s, 30.0, "chapters"), "0:00 Start\n0:15 First\n1:30 Second");
     }
 
     #[test]

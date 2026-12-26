@@ -5302,9 +5302,8 @@ pub fn App() -> Element {
 
             if *active_modal.read() == ModalType::Loudness {
                 if let Some(meta) = metadata.read().as_ref() {
-                    crate::tools::audio::LoudnessModal {
-                        video_path: meta.file_path.clone(),
-                        metadata: Some(meta.clone()),
+                    crate::tools::loudness::LoudnessModal {
+                        video: meta.clone(),
                         on_close: move |_| active_modal.set(ModalType::None),
                     }
                 }

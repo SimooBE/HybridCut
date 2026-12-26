@@ -101,7 +101,7 @@ pub async fn run_step(
     bar: (f64, f64),
     child_pid: &AtomicU32,
     mut progress: Signal<f64>,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let mut cmd = Command::new(crate::media::cutter::get_ffmpeg_path());
     #[cfg(windows)]
     {
@@ -126,7 +126,7 @@ pub async fn run_step(
                     }
                 }
             } else if !line.is_empty() && (line.contains(' ') || !line.contains('=')) {
-                if last_lines.len() == 12 {
+                if last_lines.len() == 20 {
                     last_lines.remove(0);
                 }
                 last_lines.push(line.to_string());
@@ -135,7 +135,8 @@ pub async fn run_step(
     }
     let status = child.wait().await;
     child_pid.store(0, Ordering::Relaxed);
-    if status.is_ok_and(|s| s.success()) { Ok(()) } else { Err(last_lines.join("\n")) }
+    let output = last_lines.join("\n");
+    if status.is_ok_and(|s| s.success()) { Ok(output) } else { Err(output) }
 }
 
 fn build_steps(job: &Job, loop_file: &Path) -> Vec<Vec<String>> {

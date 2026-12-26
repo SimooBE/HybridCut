@@ -34,7 +34,7 @@ fn read_audio(path: &str) -> Option<NewAudio> {
     })
 }
 
-fn encoder_for(video_ext: &str, codec: &str) -> Option<(&'static str, &'static str, &'static str)> {
+pub fn encoder_for(video_ext: &str, codec: &str) -> Option<(&'static str, &'static str, &'static str)> {
     const AAC: (&str, &str, &str) = ("aac", "256k", "AAC");
     const MP3: (&str, &str, &str) = ("libmp3lame", "256k", "MP3");
     let (fits, encoder): (&[&str], _) = match video_ext {

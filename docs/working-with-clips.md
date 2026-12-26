@@ -88,7 +88,7 @@ Do you have the times in a note or a spreadsheet? Copy them, click the clipboard
 
 Frame numbers work too.
 
-To go the other way, choose **Clips > Copy Clip List**. It turns your clips into a list of times, YouTube chapters or a spreadsheet file.
+To go the other way, choose **Clips > Copy Clip List**. It turns your clips into a list of times, chapters or a spreadsheet file.
 
 ## Check the result
 

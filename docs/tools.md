@@ -14,7 +14,7 @@ HybridCut can do more than cut. This page helps you find the right tool, and tel
 | Too dark or dull | [Color](#color) |
 | Sound and lips don't match | [Fix Audio / Video Sync](#fix-audio--video-sync) |
 | Sound on one side only | [Repair Stereo Channel](#repair-stereo-channel) |
-| Too quiet or too loud | [Normalize Audio Loudness](#normalize-audio-loudness) |
+| Too quiet or too loud | [Normalize Loudness](#normalize-loudness) |
 | I need another soundtrack | [Replace Audio](#replace-audio) |
 | I only need the sound | [Extract Audio](#extract-audio) |
 | I want a GIF | [Export as GIF/WebP](#export-as-gifwebp) |
@@ -114,15 +114,17 @@ Play the video and change the offset until the sound matches the picture. You he
 
 For recordings where you hear sound in one ear only. HybridCut checks both sides, then you choose to copy one side to the other or to blend them.
 
-### Normalize Audio Loudness
+### Normalize Loudness
 
-Brings the sound to a standard level and saves a copy next to your video.
+Makes a quiet or loud video as loud as others. HybridCut measures it first, then saves a copy and shows the loudness before and after. The picture is not re-encoded.
 
 | Target | For |
 | :--- | :--- |
-| **−14 LUFS** | YouTube and other websites |
-| **−16 LUFS** | Podcasts and speech |
+| **−14 LUFS** | Online videos |
+| **−16 LUFS** | Speech |
 | **−23 / −24 LUFS** | TV in Europe / the US |
+
+Voices too quiet, but music and effects too loud? Set **Quiet and loud parts** to **Even out**.
 
 ### Replace Audio
 
