@@ -336,6 +336,7 @@
 
     document.addEventListener('keydown', function (e) {
         if (e.key === 'Escape' && menuEl && menuEl.style.display !== 'none') {
+            e.stopPropagation();
             hideMenu();
         }
     }, true);

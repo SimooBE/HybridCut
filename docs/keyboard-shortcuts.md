@@ -48,6 +48,7 @@ Hold an arrow key to keep moving.
 
 | Key | Action |
 | :--- | :--- |
+| <kbd>Esc</kbd> | Close the open window or menu \* |
 | <kbd>Ctrl</kbd> + <kbd>J</kbd> | Batch Queue |
 | <kbd>Ctrl</kbd> + <kbd>L</kbd> | FFmpeg Command History |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>D</kbd> | Remove Silence |

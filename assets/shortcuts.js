@@ -135,4 +135,20 @@
         }
         kept.forEach(function (c) { released.delete(c); });
     };
+
+    window.addEventListener('keydown', function (e) {
+        if (e.key !== 'Escape' || e.repeat || e.isComposing || e.defaultPrevented) return;
+        let top = null;
+        let topLayer = -1;
+        for (const layer of document.querySelectorAll('#hc-app .fixed.inset-0')) {
+            const z = parseInt(getComputedStyle(layer).zIndex, 10) || 0;
+            if (z >= topLayer) {
+                top = layer;
+                topLayer = z;
+            }
+        }
+        if (!top || (top.hasAttribute('tabindex') && top.contains(e.target))) return;
+        e.preventDefault();
+        top.click();
+    });
 })();
