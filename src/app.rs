@@ -5119,6 +5119,7 @@ pub fn App() -> Element {
                         for (i, (meta, settings, segs)) in items.iter().enumerate() {
                             let mut job = create_cut_job_from_state(meta, settings, segs, &def_dir);
                             job.id = format!("{}-{}", job.id, i);
+                            job.settings.normalize_audio = settings.normalize_audio;
                             q.push(job);
                         }
                         export_queue.set(q);

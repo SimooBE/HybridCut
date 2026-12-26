@@ -15,7 +15,7 @@ use crate::tools::extract_audio::run_step;
 use crate::tools::gif::delete_soon;
 use crate::tools::modal::{options, Row, ToolProgressBar};
 
-const TARGETS: &[(&str, &str, f64, f64)] = &[
+pub const TARGETS: &[(&str, &str, f64, f64)] = &[
     ("web", "Online videos (-14 LUFS)", -14.0, -1.0),
     ("speech", "Speech (-16 LUFS)", -16.0, -1.0),
     ("eu", "TV in Europe (-23 LUFS)", -23.0, -1.0),
@@ -131,6 +131,57 @@ fn measure_args(job: &Job, track: usize, filters: &str) -> Vec<String> {
     args.extend(["-af".to_string(), filters.to_string()]);
     args.extend(["-f", "null", "-"].map(String::from));
     args
+}
+
+pub fn find_filter(
+    source: &str,
+    duration: f64,
+    place: usize,
+    track: &Track,
+    target: f64,
+    mut run: impl FnMut(&[String], f64, f64) -> Result<String, String>,
+) -> Result<Option<String>, String> {
+    const TRIES: usize = 4;
+    let peak_limit = TARGETS.iter().find(|t| t.2 == target).map_or(-1.0, |t| t.3);
+    let job = Job {
+        source: source.to_string(),
+        ext: String::new(),
+        duration,
+        tracks: Vec::new(),
+        target,
+        peak: peak_limit,
+        even: false,
+        out_file: PathBuf::new(),
+    };
+    let length = 1.0 / (TRIES + 1) as f64;
+    let mut measure = |filters: &str, number: usize| {
+        let mut args = measure_args(&job, place, filters);
+        if let Some(pipe) = args.iter_mut().find(|a| *a == "pipe:2") {
+            *pipe = "pipe:1".to_string();
+        }
+        let output = run(&args, number as f64 * length, length)?;
+        read_summary(&output).ok_or_else(|| "The loudness could not be measured.".to_string())
+    };
+
+    let (loudness, peak) = measure("ebur128=peak=true:framelog=quiet", 0)?;
+    if !loudness.is_finite() || loudness <= -69.9 || (loudness - target).abs() < CLOSE_ENOUGH {
+        return Ok(None);
+    }
+    let mut gain = target - loudness;
+    let limit = peak + gain > peak_limit;
+    if limit {
+        let mut tries = Vec::new();
+        for number in 1..=TRIES {
+            let chain = format!("volume={gain:.2}dB,{},ebur128=framelog=quiet", limiter(peak_limit));
+            let (got, _) = measure(&chain, number)?;
+            tries.push((gain, got));
+            match next_try(&tries, target, Some(loudness)) {
+                Some(next) if number < TRIES => gain = next,
+                _ => break,
+            }
+        }
+    }
+    Ok(Some(final_filter("", gain, limit, peak_limit, track)))
 }
 
 fn save_args(job: &Job, filters: &[Option<String>]) -> Vec<String> {

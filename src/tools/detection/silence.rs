@@ -12,9 +12,9 @@ use crate::tools::modal::{Row, Slider, ToolProgressBar};
 
 const LIST_ROWS: usize = 300;
 
-type Level = (f64, f32);
+pub type Level = (f64, f32);
 
-fn find_pauses(levels: &[Level], below_db: f64, min_pause: f64, duration: f64) -> Vec<(f64, f64)> {
+pub fn find_pauses(levels: &[Level], below_db: f64, min_pause: f64, duration: f64) -> Vec<(f64, f64)> {
     let mut pauses = Vec::new();
     let mut start = None;
     for (time, db) in levels {
@@ -31,7 +31,7 @@ fn find_pauses(levels: &[Level], below_db: f64, min_pause: f64, duration: f64) -
     pauses
 }
 
-pub(super) fn clips_between(pauses: &[(f64, f64)], extra: f64, duration: f64) -> Vec<(f64, f64)> {
+pub fn clips_between(pauses: &[(f64, f64)], extra: f64, duration: f64) -> Vec<(f64, f64)> {
     let mut parts = Vec::new();
     let mut from = 0.0f64;
     for (start, end) in pauses {
@@ -55,7 +55,7 @@ pub(super) fn clips_between(pauses: &[(f64, f64)], extra: f64, duration: f64) ->
     clips
 }
 
-async fn scan_levels(
+pub async fn scan_levels(
     path: String,
     duration: f64,
     cancelled: Arc<AtomicBool>,

@@ -427,15 +427,63 @@ pub fn find_black_borders(settings: &mut crate::state::ExportSettings, source_fi
     found
 }
 
-fn loudnorm_filter(target_lufs: f64, metadata: &VideoMetadata) -> String {
-    let rate = metadata
-        .streams
-        .iter()
-        .find(|s| s.codec_type == "audio")
-        .and_then(|s| s.sample_rate)
-        .filter(|r| *r > 0)
-        .unwrap_or(48000);
-    format!("loudnorm=I={}:TP=-1.0:LRA=11,aresample={}", target_lufs, rate)
+const LOUDNESS_STEP: &str = "loudness";
+
+fn audio_filter_args(steps: &[String], loudness: &[Option<String>]) -> Vec<String> {
+    if !steps.iter().any(|s| s == LOUDNESS_STEP) {
+        return if steps.is_empty() { Vec::new() } else { vec!["-af".to_string(), steps.join(",")] };
+    }
+    let mut args = Vec::new();
+    for (track, filter) in loudness.iter().enumerate() {
+        let chain: Vec<&str> = steps
+            .iter()
+            .filter_map(|s| if s == LOUDNESS_STEP { filter.as_deref() } else { Some(s.as_str()) })
+            .collect();
+        if !chain.is_empty() {
+            args.extend([format!("-filter:a:{track}"), chain.join(",")]);
+        }
+    }
+    args
+}
+
+fn measured_loudness<F>(
+    settings: &crate::state::ExportSettings,
+    source_file: &str,
+    metadata: &VideoMetadata,
+    progress_cb: &F,
+) -> Result<Vec<Option<String>>, String>
+where
+    F: Fn(f64) + Send + Sync,
+{
+    let all: Vec<usize> = metadata.streams.iter().filter(|s| s.codec_type == "audio").map(|s| s.index).collect();
+    let tracks = crate::tools::loudness::Track::all(metadata);
+    let wanted = export_audio_indices(settings, metadata);
+    let part = 100.0 / wanted.len().max(1) as f64;
+    let mut filters = Vec::new();
+    for (n, index) in wanted.iter().enumerate() {
+        let Some(place) = all.iter().position(|i| i == index) else { continue };
+        let bar = |percent: f64| progress_cb(n as f64 * part + percent * part / 100.0);
+        filters.push(crate::tools::loudness::find_filter(
+            source_file,
+            metadata.duration,
+            place,
+            &tracks[place],
+            settings.target_lufs,
+            |args, from, length| {
+                run_ffmpeg_command_inner(
+                    &get_ffmpeg_path(),
+                    "Measure Loudness",
+                    args,
+                    None,
+                    0.0,
+                    metadata.duration,
+                    metadata.duration,
+                    &|percent| bar(from * 100.0 + percent * length),
+                )
+            },
+        )?);
+    }
+    Ok(filters)
 }
 
 pub fn copy_input_fixes(source_file: &str) -> Vec<String> {
@@ -1904,7 +1952,7 @@ where
     if let (Err(_), Some(path)) = (&result, unfinished) {
         let _ = std::fs::remove_file(path);
     }
-    result
+    result.map(|_| ())
 }
 
 fn run_ffmpeg_command_inner<F>(
@@ -1916,7 +1964,7 @@ fn run_ffmpeg_command_inner<F>(
     seg_duration: f64,
     total_cut_duration: f64,
     progress_cb: &F,
-) -> Result<(), String>
+) -> Result<String, String>
 where
     F: Fn(f64) + Send + Sync,
 {
@@ -2073,7 +2121,7 @@ where
         Some(format!("Completed: {}", title)),
     );
 
-    Ok(())
+    Ok(String::from_utf8_lossy(&stderr_bytes).into_owned())
 }
 
 fn cropdetect_pixels(stderr: &str) -> Option<(u32, u32, u32, u32)> {
@@ -3153,6 +3201,15 @@ where
     let merge_mode = settings.multi_cut_mode == "merge" || settings.multi_cut_mode == "separate_merge";
     let reencode_all_audio = merge_mode && segments.iter().any(|s| s.audio_muted || s.has_speed());
 
+    let measures = settings.normalize_audio && metadata.has_audio && settings.audio_action != "mute";
+    let measuring_share = if measures { 0.4 } else { 0.0 };
+    let loudness = if measures {
+        measured_loudness(&settings, source_file, metadata, &|percent| progress_cb(percent * measuring_share))?
+    } else {
+        Vec::new()
+    };
+    let progress_cb = |percent: f64| progress_cb(measuring_share * 100.0 + percent * (1.0 - measuring_share));
+
     let run_cut_segment = |start: f64,
                            end: f64,
                            cur_offset: f64,
@@ -3228,7 +3285,7 @@ where
                     af_list.push(format!("atrim=start={:.3},asetpts=PTS-STARTPTS", -settings.audio_sync_offset_ms / 1000.0));
                 }
                 if settings.normalize_audio {
-                    af_list.push(loudnorm_filter(settings.target_lufs, metadata));
+                    af_list.push(LOUDNESS_STEP.to_string());
                 }
                 if has_audio_fade {
                     if let Some(fade_f) = audio_edge_fade_filter(settings.audio_fade_ms, copy_duration) {
@@ -3255,10 +3312,7 @@ where
                         settings.audio_bitrate.clone()
                     },
                 ]);
-                if !af_list.is_empty() {
-                    args.push("-af".to_string());
-                    args.push(af_list.join(","));
-                }
+                args.extend(audio_filter_args(&af_list, &loudness));
             } else if settings.audio_action == "mute" {
                 args.extend(vec![
                     "-c:v".to_string(),
@@ -3530,7 +3584,7 @@ where
                     af_filters.push(format!("atrim=start={:.3},asetpts=PTS-STARTPTS", -settings.audio_sync_offset_ms / 1000.0));
                 }
                 if settings.normalize_audio {
-                    af_filters.push(loudnorm_filter(settings.target_lufs, metadata));
+                    af_filters.push(LOUDNESS_STEP.to_string());
                 }
                 if changed_speed {
                     af_filters.push(tempo_filter(speed));
@@ -3543,10 +3597,7 @@ where
                 if mute_clip {
                     af_filters.push("volume=0".to_string());
                 }
-                if !af_filters.is_empty() {
-                    args.push("-af".to_string());
-                    args.push(af_filters.join(","));
-                }
+                args.extend(audio_filter_args(&af_filters, &loudness));
             }
 
             args.push("-progress".to_string());
@@ -3997,7 +4048,7 @@ where
                         af_filters.push(format!("atrim=start={:.3},asetpts=PTS-STARTPTS", -settings.audio_sync_offset_ms / 1000.0));
                     }
                     if settings.normalize_audio {
-                        af_filters.push(loudnorm_filter(settings.target_lufs, metadata));
+                        af_filters.push(LOUDNESS_STEP.to_string());
                     }
                     if has_audio_fade {
                         if let Some(fade_f) = audio_edge_fade_filter(settings.audio_fade_ms, audio_duration) {
@@ -4007,10 +4058,7 @@ where
                     if mute_clip {
                         af_filters.push("volume=0".to_string());
                     }
-                    if !af_filters.is_empty() {
-                        audio_args.push("-af".to_string());
-                        audio_args.push(af_filters.join(","));
-                    }
+                    audio_args.extend(audio_filter_args(&af_filters, &loudness));
                 } else {
                     audio_args.push("-c:a".to_string());
                     audio_args.push("copy".to_string());
@@ -4278,7 +4326,8 @@ where
             0,
             1,
         );
-        let final_merged_path = free_output_path(&out_dir, &format!("{}_merged", merged_name), ext);
+        let merged_name = if settings.merged_keeps_name { merged_name } else { format!("{}_merged", merged_name) };
+        let final_merged_path = free_output_path(&out_dir, &merged_name, ext);
         let final_str = final_merged_path.to_string_lossy().to_string();
 
         let mut cmd = Command::new(&ffmpeg_bin);

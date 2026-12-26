@@ -18,6 +18,8 @@ Two features save you time when you have a lot to do:
 | **Rotate** | Turns every video | Fast |
 | **Flip** | Mirrors every video | Slower, because it re-encodes |
 | **Format** | For example MKV to MP4 | Fast |
+| **Remove silence** | Cuts the quiet parts out of every video and joins the rest | Slower, because it re-encodes at the cuts |
+| **Normalize loudness** | Makes all videos equally loud | Measures the sound first. The picture is not re-encoded. |
 | **Remove the sound** | Saves every video without sound | Fast |
 
 Your originals stay as they are. The new files get `_edited` at the end of their name, unless you choose another one.

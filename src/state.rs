@@ -584,6 +584,8 @@ pub struct ExportSettings {
     pub use_clip_names: bool,
     #[serde(default, alias = "separateInSubfolder")]
     pub separate_in_subfolder: bool,
+    #[serde(default, alias = "mergedKeepsName")]
+    pub merged_keeps_name: bool,
 }
 
 impl Default for ExportSettings {
@@ -626,6 +628,7 @@ impl Default for ExportSettings {
             audio_fade_ms: 0,
             use_clip_names: false,
             separate_in_subfolder: false,
+            merged_keeps_name: false,
         }
     }
 }

@@ -1,7 +1,13 @@
 use crate::components::modals::settings_modal::general_tab::{Choice, Toggle};
 use crate::state::{ExportSettings, Segment, StreamMetadata, VideoMetadata};
-use crate::tools::modal::{options, Row};
+use crate::tools::detection::{clips_between, find_pauses, scan_levels, stop_scan, Level};
+use crate::tools::loudness::TARGETS;
+use crate::tools::modal::{options, Row, Slider};
 use dioxus::prelude::*;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Arc;
+
+const EXTRA_AROUND_CLIPS: f64 = 0.15;
 
 pub const VIDEO_EXTS: [&str; 16] = [
     "mp4", "mkv", "mov", "m4v", "avi", "ts", "m2ts", "mts", "webm", "wmv", "flv", "mpg", "mpeg", "vob", "3gp", "mxf",
@@ -129,6 +135,8 @@ struct BatchChanges {
     flip: String,
     remove_audio: bool,
     container: Option<String>,
+    silence: Option<(f64, f64)>,
+    loudness: Option<f64>,
 }
 
 fn settings_for(c: &BatchChanges) -> ExportSettings {
@@ -147,7 +155,20 @@ fn settings_for(c: &BatchChanges) -> ExportSettings {
     if let Some(ext) = &c.container {
         s.output_container = ext.clone();
     }
+    if let Some(target) = c.loudness {
+        s.normalize_audio = true;
+        s.target_lufs = target;
+    }
     s
+}
+
+fn without_silence(levels: &[Level], below_db: f64, min_pause: f64, from: f64, to: f64, duration: f64) -> Vec<(f64, f64)> {
+    let pauses = find_pauses(levels, below_db, min_pause, duration);
+    clips_between(&pauses, EXTRA_AROUND_CLIPS, duration)
+        .into_iter()
+        .map(|(start, end)| (start.max(from), end.min(to)))
+        .filter(|(start, end)| end - start >= 0.1)
+        .collect()
 }
 
 #[component]
@@ -164,6 +185,10 @@ pub fn BatchModal(
     let mut flip = use_signal(|| "none".to_string());
     let mut remove_audio = use_signal(|| false);
     let mut container = use_signal(|| "same".to_string());
+    let mut remove_silence = use_signal(|| false);
+    let mut below_db = use_signal(|| -30.0f64);
+    let mut min_pause = use_signal(|| 0.5f64);
+    let mut loudness = use_signal(|| "off".to_string());
     let mut next_to_source = use_signal(|| true);
     let start_dir = default_export_dir.clone();
     let mut out_dir = use_signal(move || {
@@ -177,6 +202,14 @@ pub fn BatchModal(
     });
     let mut name_pattern = use_signal(|| "{name}_edited".to_string());
     let mut busy = use_signal(|| None::<(usize, usize)>);
+    let mut levels = use_signal(Vec::<Level>::new);
+    let mut scan_progress = use_signal(|| 0.0f64);
+    let cancelled = use_hook(|| Arc::new(AtomicBool::new(false)));
+    let child_pid = use_hook(|| Arc::new(AtomicU32::new(0)));
+    use_drop({
+        let (cancelled, child_pid) = (cancelled.clone(), child_pid.clone());
+        move || stop_scan(&cancelled, &child_pid)
+    });
     let mut problems = use_signal(Vec::<String>::new);
     let mut queued = use_signal(|| 0usize);
 
@@ -218,14 +251,24 @@ pub fn BatchModal(
         flip: flip.read().clone(),
         remove_audio: *remove_audio.read(),
         container: Some(container.read().clone()).filter(|c| c != "same"),
+        silence: if *remove_silence.read() { Some((*below_db.read(), *min_pause.read())) } else { None },
+        loudness: if *remove_audio.read() {
+            None
+        } else {
+            TARGETS.iter().find(|t| t.0 == loudness.read().as_str()).map(|t| t.2)
+        },
     };
     let has_change = cuts
         || changes.rotate_deg != 0
         || changes.flip != "none"
         || changes.remove_audio
-        || changes.container.is_some();
+        || changes.container.is_some()
+        || changes.silence.is_some()
+        || changes.loudness.is_some();
 
-    let mut run = move |start_now: bool, changes: BatchChanges| {
+    let (scan_cancelled, scan_pid) = (cancelled.clone(), child_pid.clone());
+    let run = move |start_now: bool, changes: BatchChanges| {
+        let (cancelled, child_pid) = (scan_cancelled.clone(), scan_pid.clone());
         if busy.read().is_some() || files.read().is_empty() {
             return;
         }
@@ -235,11 +278,16 @@ pub fn BatchModal(
         let pattern = name_pattern.read().trim().to_string();
         problems.set(Vec::new());
         busy.set(Some((0, list.len())));
+        cancelled.store(false, Ordering::Relaxed);
         spawn(async move {
             let mut items: Vec<BatchItem> = Vec::new();
             let mut errs: Vec<String> = Vec::new();
             let mut skipped: Vec<String> = Vec::new();
             for (i, path) in list.iter().enumerate() {
+                if cancelled.load(Ordering::Relaxed) {
+                    break;
+                }
+                scan_progress.set(0.0);
                 busy.set(Some((i, list.len())));
                 let p = path.clone();
                 let name = std::path::Path::new(path)
@@ -265,18 +313,76 @@ pub fn BatchModal(
                             skipped.push(path.clone());
                             continue;
                         }
+                        if !meta.has_audio && (changes.silence.is_some() || changes.loudness.is_some()) {
+                            errs.push(format!("{}: there is no sound in this video", name));
+                            skipped.push(path.clone());
+                            continue;
+                        }
+                        let end = end.min(meta.duration);
+                        let mut parts = vec![(start, end)];
+                        if let Some((below, pause)) = changes.silence {
+                            levels.set(Vec::new());
+                            let scan = scan_levels(
+                                path.clone(),
+                                meta.duration,
+                                cancelled.clone(),
+                                child_pid.clone(),
+                                scan_progress,
+                                levels,
+                            );
+                            match scan.await {
+                                Ok(true) => parts = without_silence(&levels.peek(), below, pause, start, end, meta.duration),
+                                Ok(false) => break,
+                                Err(e) => {
+                                    errs.push(format!("{}: {}", name, e.trim_end_matches('.')));
+                                    skipped.push(path.clone());
+                                    continue;
+                                }
+                            }
+                            if parts.is_empty() {
+                                errs.push(format!("{}: nothing is louder than {:.0} dB, so nothing is left", name, below));
+                                skipped.push(path.clone());
+                                continue;
+                            }
+                        }
                         let mut s = settings_for(&changes);
+                        if parts != [(start, end)] {
+                            s.mode = "smart".to_string();
+                            s.multi_cut_mode = "merge".to_string();
+                            s.merged_keeps_name = true;
+                        }
+                        if meta.streams.iter().any(|t| t.codec_type == "audio" && t.channels.unwrap_or(2) > 2) {
+                            s.audio_bitrate = "448k".to_string();
+                        }
                         s.save_in_source_dir = to_source;
                         if !to_source {
                             s.output_dir = dir.clone();
                         }
                         s.output_filename_pattern = if pattern.is_empty() { "{name}_edited".to_string() } else { pattern.clone() };
-                        let seg = Segment::new("seg-1", "Clip 1", start, end.min(meta.duration), crate::state::get_clip_color(0));
-                        items.push((meta, s, vec![seg]));
+                        let segs = parts
+                            .iter()
+                            .enumerate()
+                            .map(|(n, (from, to))| {
+                                let number = n + 1;
+                                Segment::new(
+                                    &format!("seg-{number}"),
+                                    &format!("Clip {number}"),
+                                    *from,
+                                    *to,
+                                    crate::state::get_clip_color(n),
+                                )
+                            })
+                            .collect();
+                        items.push((meta, s, segs));
                     }
                 }
             }
             busy.set(None);
+            levels.set(Vec::new());
+            crate::media::taskbar::clear();
+            if cancelled.load(Ordering::Relaxed) {
+                return;
+            }
             problems.set(errs.clone());
             queued.set(items.len());
             if !items.is_empty() {
@@ -298,7 +404,13 @@ pub fn BatchModal(
         .collect();
     let count = file_list.len();
     let busy_text = (*busy.read())
-        .map(|(done, total)| format!("Reading files {} of {}...", done + 1, total))
+        .map(|(done, total)| {
+            if *remove_silence.read() {
+                format!("Finding silence in video {} of {}, {:.0}%", done + 1, total, scan_progress.read())
+            } else {
+                format!("Reading files {} of {}...", done + 1, total)
+            }
+        })
         .unwrap_or_default();
     let is_busy = busy.read().is_some();
     let can_run = count > 0 && has_change && !bad_time && !is_busy && (*next_to_source.read() || !out_dir.read().trim().is_empty());
@@ -330,6 +442,8 @@ pub fn BatchModal(
     let status_text = if !busy_text.is_empty() { busy_text.clone() } else { footer_hint };
     let changes_queue = changes.clone();
     let changes_start = changes.clone();
+    let mut run_queue = run.clone();
+    let mut run_start = run;
 
     rsx! {
         div {
@@ -442,6 +556,43 @@ pub fn BatchModal(
                                     on_change: move |v| container.set(v),
                                 }
                             }
+                            Row { label: "Remove silence", hint: if *remove_silence.read() { "Re-encodes at the cuts, so it takes longer" } else { "" },
+                                Toggle { on: *remove_silence.read(), on_change: move |v| remove_silence.set(v) }
+                            }
+                            if *remove_silence.read() {
+                                Row { label: "Silent below", hint: "Move it to the right to find more silence",
+                                    Slider {
+                                        value: *below_db.read(),
+                                        min: -60.0,
+                                        max: -10.0,
+                                        step: 1.0,
+                                        text: format!("{:.0} dB", below_db.read()),
+                                        on_change: move |v| below_db.set(v),
+                                    }
+                                }
+                                Row { label: "Shortest pause", hint: "Shorter pauses stay in the video",
+                                    Slider {
+                                        value: *min_pause.read(),
+                                        min: 0.1,
+                                        max: 5.0,
+                                        step: 0.05,
+                                        text: format!("{:.2} s", min_pause.read()),
+                                        on_change: move |v| min_pause.set(v),
+                                    }
+                                }
+                            }
+                            if !*remove_audio.read() {
+                                Row { label: "Normalize loudness", hint: if *loudness.read() == "off" { "" } else { "Makes all videos equally loud" },
+                                    select {
+                                        class: "{field}",
+                                        onchange: move |e| loudness.set(e.value()),
+                                        option { value: "off", selected: *loudness.read() == "off", "Off" }
+                                        for (id, name, _, _) in TARGETS.iter() {
+                                            option { key: "{id}", value: "{id}", selected: *id == loudness.read().as_str(), "{name}" }
+                                        }
+                                    }
+                                }
+                            }
                             Row { label: "Remove the sound",
                                 Toggle { on: *remove_audio.read(), on_change: move |v| remove_audio.set(v) }
                             }
@@ -473,9 +624,20 @@ pub fn BatchModal(
                 footer { class: "px-5 py-3 border-t border-zinc-800 bg-[#15161a] shrink-0 flex items-center justify-between gap-2",
                     span { class: "text-xs text-zinc-400 min-w-0", "{status_text}" }
                     div { class: "flex gap-2",
-                        button { r#type: "button", disabled: is_busy, onclick: move |_| on_close.call(()), class: "{secondary}", "Cancel" }
-                        button { r#type: "button", disabled: !can_run, onclick: move |_| run(false, changes_queue.clone()), class: "{secondary_run}", "Add to queue" }
-                        button { r#type: "button", disabled: !can_run, onclick: move |_| run(true, changes_start.clone()), class: "{primary}", "Start" }
+                        button {
+                            r#type: "button",
+                            onclick: move |_| {
+                                if is_busy {
+                                    stop_scan(&cancelled, &child_pid);
+                                } else {
+                                    on_close.call(());
+                                }
+                            },
+                            class: "{secondary}",
+                            "Cancel"
+                        }
+                        button { r#type: "button", disabled: !can_run, onclick: move |_| run_queue(false, changes_queue.clone()), class: "{secondary_run}", "Add to queue" }
+                        button { r#type: "button", disabled: !can_run, onclick: move |_| run_start(true, changes_start.clone()), class: "{primary}", "Start" }
                     }
                 }
             }
@@ -488,7 +650,7 @@ mod tests {
     use super::*;
 
     fn none() -> BatchChanges {
-        BatchChanges { trim: None, rotate_deg: 0, flip: "none".into(), remove_audio: false, container: None }
+        BatchChanges { trim: None, rotate_deg: 0, flip: "none".into(), remove_audio: false, container: None, silence: None, loudness: None }
     }
 
     #[test]
@@ -512,5 +674,22 @@ mod tests {
         assert_eq!((s.mode.as_str(), s.output_container.as_str(), s.audio_action.as_str()), ("fast", "mp4", "mute"));
         let s = settings_for(&BatchChanges { rotate_deg: 90, flip: "horizontal".into(), ..none() });
         assert_eq!((s.rotate_deg, s.flip.as_str()), (90, "horizontal"));
+        let s = settings_for(&BatchChanges { loudness: Some(-16.0), ..none() });
+        assert_eq!((s.normalize_audio, s.target_lufs, s.mode.as_str()), (true, -16.0, "fast"));
+    }
+
+    #[test]
+    fn silence_is_left_out_between_the_cuts() {
+        let levels: Vec<Level> = (0..100).map(|n| (n as f64 * 0.1, if (30..50).contains(&n) { -60.0 } else { -10.0 })).collect();
+        let near = |parts: Vec<(f64, f64)>, wanted: &[(f64, f64)]| {
+            assert_eq!(parts.len(), wanted.len(), "{parts:?}");
+            for (a, b) in parts.iter().zip(wanted) {
+                assert!((a.0 - b.0).abs() < 0.001 && (a.1 - b.1).abs() < 0.001, "{parts:?}");
+            }
+        };
+        near(without_silence(&levels, -30.0, 0.5, 0.0, 10.0, 10.0), &[(0.0, 3.15), (4.85, 10.0)]);
+        near(without_silence(&levels, -30.0, 0.5, 1.0, 4.0, 10.0), &[(1.0, 3.15)]);
+        near(without_silence(&levels, -30.0, 3.0, 0.0, 10.0, 10.0), &[(0.0, 10.0)]);
+        near(without_silence(&levels, 0.0, 0.5, 0.0, 10.0, 10.0), &[]);
     }
 }
