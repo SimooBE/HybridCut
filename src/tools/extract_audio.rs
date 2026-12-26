@@ -17,7 +17,7 @@ use crate::tools::modal::{options, Row, ToolProgressBar};
 
 /// File extension for saving an audio stream without re-encoding.
 /// Each codec goes into a container that accepts it; anything unusual goes into Matroska audio.
-fn copy_ext(codec: &str) -> &'static str {
+pub fn copy_ext(codec: &str) -> &'static str {
     match codec {
         "aac" | "alac" => "m4a",
         "mp3" => "mp3",
@@ -30,6 +30,19 @@ fn copy_ext(codec: &str) -> &'static str {
         "vorbis" => "ogg",
         c if c.starts_with("pcm_") => "wav",
         _ => "mka",
+    }
+}
+
+/// "copy", except for sound a WAV file can't hold as it is (some cameras and discs):
+/// that is stored in the way WAV does it, without losing anything.
+pub fn copy_codec(codec: &str) -> &'static str {
+    match codec {
+        "pcm_s16be" | "pcm_s8" => "pcm_s16le",
+        "pcm_s24be" | "pcm_bluray" | "pcm_dvd" => "pcm_s24le",
+        "pcm_s32be" => "pcm_s32le",
+        "pcm_f32be" => "pcm_f32le",
+        "pcm_f64be" => "pcm_f64le",
+        _ => "copy",
     }
 }
 
@@ -46,7 +59,7 @@ fn file_ext(format: &str, codec: &str) -> &'static str {
 /// Sound that can have more than 16 bits. All other sound fits in 16 without losing anything.
 fn needs_24_bit(codec: &str) -> bool {
     matches!(codec, "flac" | "alac" | "truehd" | "mlp")
-        || ["pcm_s24", "pcm_s32", "pcm_f32", "pcm_f64"].iter().any(|c| codec.starts_with(c))
+        || ["pcm_s24", "pcm_s32", "pcm_f32", "pcm_f64", "pcm_bluray", "pcm_dvd"].iter().any(|c| codec.starts_with(c))
 }
 
 fn codec_args(format: &str, codec: &str, bitrate: &str) -> Vec<String> {
@@ -56,7 +69,7 @@ fn codec_args(format: &str, codec: &str, bitrate: &str) -> Vec<String> {
         "aac" => vec!["-c:a", "aac", "-b:a", bitrate],
         "wav" => vec!["-c:a", if deep { "pcm_s24le" } else { "pcm_s16le" }],
         "flac" => vec!["-c:a", "flac", "-sample_fmt", if deep { "s32" } else { "s16" }],
-        _ => vec!["-c:a", "copy"],
+        _ => vec!["-c:a", copy_codec(codec)],
     };
     args.into_iter().map(String::from).collect()
 }
@@ -91,7 +104,7 @@ struct Job {
 }
 
 /// Runs ffmpeg and moves the bar from `bar.0` to `bar.1`. Err: its last lines.
-async fn run_step(
+pub async fn run_step(
     args: &[String],
     length: f64,
     bar: (f64, f64),
@@ -481,6 +494,8 @@ mod tests {
         assert_eq!(codec_args("wav", "pcm_s24le", ""), ["-c:a", "pcm_s24le"]);
         assert_eq!(codec_args("flac", "opus", "")[3], "s16");
         assert_eq!(codec_args("flac", "truehd", "")[3], "s32");
+        assert_eq!(codec_args("copy", "pcm_s16be", "")[1], "pcm_s16le");
+        assert_eq!(codec_args("copy", "aac", "")[1], "copy");
         assert_eq!(file_ext("copy", "opus"), "opus");
         assert_eq!(file_ext("aac", "opus"), "m4a");
     }

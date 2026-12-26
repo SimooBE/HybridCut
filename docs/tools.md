@@ -153,9 +153,11 @@ Short clips work best. If the file is too big, choose a smaller width, fewer fra
 
 Builds one MKV file from separate parts: video, extra audio, subtitles, chapters, fonts and a cover image. Nothing is re-encoded.
 
-### Extract All Tracks
+### Extract Tracks
 
-The opposite: saves every track in your video as its own file.
+The opposite: saves parts of your video as separate files. Tick what you want: video, sound, subtitles, cover, fonts or chapters. Nothing is re-encoded.
+
+Only need the sound, or want it as MP3? Use [Extract Audio](#extract-audio).
 
 ## More
 

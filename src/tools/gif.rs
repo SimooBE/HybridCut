@@ -80,7 +80,12 @@ pub fn delete_soon(files: Vec<PathBuf>) {
     std::thread::spawn(move || {
         for _ in 0..20 {
             std::thread::sleep(Duration::from_millis(250));
-            let left = files.iter().filter(|f| f.exists() && std::fs::remove_file(f).is_err()).count();
+            let left = files
+                .iter()
+                .filter(|f| f.exists())
+                // A folder is only removed when it is empty.
+                .filter(|f| if f.is_dir() { std::fs::remove_dir(f) } else { std::fs::remove_file(f) }.is_err())
+                .count();
             if left == 0 {
                 return;
             }

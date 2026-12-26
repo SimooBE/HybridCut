@@ -5479,9 +5479,8 @@ pub fn App() -> Element {
 
             if *active_modal.read() == ModalType::TrackExtract {
                 if let Some(meta) = metadata.read().as_ref() {
-                    crate::tools::video::TrackExtractorModal {
-                        video_path: meta.file_path.clone(),
-                        metadata: Some(meta.clone()),
+                    crate::tools::extract_tracks::TrackExtractorModal {
+                        video: meta.clone(),
                         on_close: move |_| active_modal.set(ModalType::None),
                     }
                 }
