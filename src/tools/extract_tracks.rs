@@ -18,7 +18,6 @@ enum Kind {
     Sound,
     Subtitles,
     Cover,
-    /// Fonts and other files inside the video.
     File,
     Chapters,
 }
@@ -39,22 +38,17 @@ impl Kind {
 #[derive(Clone, Debug, PartialEq)]
 struct Track {
     kind: Kind,
-    /// Stream index in the video. Not used for chapters.
     index: usize,
     codec: String,
-    /// Shown in the list, for example "AAC, Stereo, eng".
     details: String,
-    /// Name of the saved file, without the name of the video in front.
     file: String,
 }
 
-/// Extension and codec for saving subtitles. None: there is no file type for them.
 pub fn subtitle_file(codec: &str) -> Option<(&'static str, &'static str)> {
     match codec {
         "subrip" | "srt" => Some(("srt", "copy")),
         "ass" | "ssa" => Some(("ass", "copy")),
         "webvtt" => Some(("vtt", "copy")),
-        // Subtitles of MP4 files only exist inside a video: save them as text.
         "mov_text" | "text" => Some(("srt", "srt")),
         "hdmv_pgs_subtitle" => Some(("sup", "copy")),
         "dvd_subtitle" | "dvb_subtitle" => Some(("mks", "copy")),
@@ -62,7 +56,6 @@ pub fn subtitle_file(codec: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// The tracks in ffprobe's answer, and the names of the ones that can't be saved.
 fn read_tracks(json: &serde_json::Value) -> (Vec<Track>, Vec<String>) {
     let mut tracks: Vec<Track> = Vec::new();
     let mut left_out = Vec::new();
@@ -113,7 +106,6 @@ fn read_tracks(json: &serde_json::Value) -> (Vec<Track>, Vec<String>) {
                 }
             },
             "attachment" => {
-                // Only the bare file name, so a crafted name can't write outside the folder.
                 let bare = file_name.rsplit(['/', '\\']).next().unwrap_or("").to_string();
                 let bare = if bare.is_empty() { format!("file_{}", number) } else { sanitize_filename(&bare) };
                 let taken = tracks.iter().any(|t| t.file.eq_ignore_ascii_case(&bare));
@@ -121,11 +113,9 @@ fn read_tracks(json: &serde_json::Value) -> (Vec<Track>, Vec<String>) {
                 tracks.push(Track { kind: Kind::File, index, codec, details: file.clone(), file });
                 continue;
             }
-            // Timecodes and other data that is useless as a file.
             _ => continue,
         };
         details.extend(language.clone());
-        // A name like "Stereo" only repeats what is already there.
         let title = title.filter(|t| !details.iter().any(|d| d.eq_ignore_ascii_case(t)));
         details.extend(title.clone());
         let mut parts = vec![number.to_string(), name];
@@ -158,7 +148,6 @@ pub fn probe(path: &str) -> Option<serde_json::Value> {
     serde_json::from_slice(&out.stdout).ok()
 }
 
-/// Where a track is saved: files of the video keep their own name.
 fn track_path(folder: &Path, video_name: &str, track: &Track) -> PathBuf {
     if track.kind == Kind::File {
         folder.join(&track.file)
@@ -167,7 +156,6 @@ fn track_path(folder: &Path, video_name: &str, track: &Track) -> PathBuf {
     }
 }
 
-/// One run saves all tracks, so the video is read only once.
 fn build_args(source: &str, tracks: &[Track], folder: &Path, video_name: &str) -> Vec<String> {
     let mut args: Vec<String> = ["-y", "-hide_banner", "-nostats", "-progress", "pipe:2"].map(String::from).to_vec();
     let mut outputs: Vec<String> = Vec::new();
@@ -180,7 +168,6 @@ fn build_args(source: &str, tracks: &[Track], folder: &Path, video_name: &str) -
                 continue;
             }
             Kind::Chapters => {
-                // Only without the global ones: a plain "-map_metadata -1" also removes the chapter names.
                 outputs.extend(["-map_metadata:g", "-1", "-map_chapters", "0", "-f", "ffmetadata"].map(String::from));
                 outputs.push(path);
                 continue;
@@ -194,13 +181,11 @@ fn build_args(source: &str, tracks: &[Track], folder: &Path, video_name: &str) -
             outputs.extend(["-frames:v", "1", "-update", "1", "-f", "image2"].map(String::from));
         }
         if path.ends_with(".wav") {
-            // A normal WAV file can't be larger than 4 GB.
             outputs.extend(["-rf64", "auto"].map(String::from));
         }
         outputs.push(path);
     }
     if outputs.is_empty() {
-        // Only files are saved: ffmpeg still wants an output.
         outputs.extend(["-map_metadata", "-1", "-f", "ffmetadata", "-"].map(String::from));
     }
     args.extend(["-i".to_string(), source.to_string()]);
@@ -221,7 +206,6 @@ pub fn TrackExtractorModal(video: VideoMetadata, on_close: EventHandler<()>) -> 
     let mut is_working = use_signal(|| false);
     let mut progress = use_signal(|| 0.0f64);
     let mut error_msg = use_signal(|| None::<String>);
-    // The new folder and one file in it.
     let mut saved = use_signal(|| None::<(PathBuf, PathBuf)>);
 
     let cancelled = use_hook(|| Arc::new(AtomicBool::new(false)));
@@ -265,13 +249,11 @@ pub fn TrackExtractorModal(video: VideoMetadata, on_close: EventHandler<()>) -> 
                 .collect();
             error_msg.set(None);
             saved.set(None);
-            // A new folder each time: "name", else "name (2)"...
             let out_dir = crate::media::cutter::free_dir_path(Path::new(folder.peek().as_str()), &video_name);
             if std::fs::create_dir_all(&out_dir).is_err() {
                 error_msg.set(Some("HybridCut can't save in this folder. Choose another one.".to_string()));
                 return;
             }
-            // Removed again if it fails or is cancelled: the files, then the empty folder.
             let files: Vec<PathBuf> = picked.iter().map(|t| track_path(&out_dir, &video_name, t)).collect();
             let first_file = files[0].clone();
             let mut all = files;

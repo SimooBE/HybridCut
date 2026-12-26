@@ -3,8 +3,6 @@ use std::path::Path;
 
 use crate::tools::modal::{ToolModalShell, ToolProgressBar};
 
-/// Why a remux failed, for the user: what happened and what to do about it. `output` is what FFmpeg
-/// printed, only for errors HybridCut can't explain itself. Command History always has it.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct RemuxError {
     title: String,
@@ -18,13 +16,10 @@ impl From<String> for RemuxError {
     }
 }
 
-/// FFmpeg writes video and sound that TS can't hold as "private data" and reports success, but no
-/// player can use that file.
 fn is_unusable_ts(output: &str) -> bool {
     output.contains("is muxed as a private data stream")
 }
 
-/// The codec that does not fit, from FFmpeg's message, and whether it is the video.
 fn codec_that_does_not_fit(output: &str) -> Option<(String, bool)> {
     for line in output.lines() {
         if let Some((_, rest)) = line.split_once("Could not find tag for codec ") {
@@ -54,7 +49,6 @@ fn codec_label(codec: &str) -> String {
     }
 }
 
-/// `works`: the containers this file does fit in.
 fn explain_remux_error(output: &str, fmt: &str, works: &[&str]) -> RemuxError {
     let container = fmt.to_uppercase();
     let codec = codec_that_does_not_fit(output);
@@ -91,7 +85,6 @@ fn explain_remux_error(output: &str, fmt: &str, works: &[&str]) -> RemuxError {
     }
 }
 
-/// The clear message for a failed export, when HybridCut knows the reason.
 pub fn explain_export_error(output: &str, container: &str) -> Option<String> {
     let (codec, video) = codec_that_does_not_fit(output)?;
     let what = if video { "video" } else { "sound" };
@@ -105,12 +98,6 @@ pub fn explain_export_error(output: &str, container: &str) -> Option<String> {
     ))
 }
 
-/// Remux & Merge, without re-encoding. One file: re-saved into the chosen container
-/// ("name_remux.ext"). Several files: joined ("name_merged.ext"); they must match (codec, size,
-/// frame rate, tracks). Each file is first re-saved into the same container with the same time units (files can count
-/// time differently, and the concat step copies timestamps without converting them, which stretched
-/// audio), then the parts are joined with every track kept. Returns the output path.
-/// `on_progress` gets percent.
 fn remux_merge_files(files: &[String], fmt: &str, on_progress: &dyn Fn(f64)) -> Result<String, RemuxError> {
     let first = files.first().ok_or_else(|| "No files to merge.".to_string())?;
     if files.len() > 1 {
@@ -128,9 +115,7 @@ fn remux_merge_files(files: &[String], fmt: &str, on_progress: &dyn Fn(f64)) -> 
         .map(|f| crate::media::probe::probe_video(f).map(|p| p.duration).unwrap_or(0.0))
         .collect();
     let length: f64 = lengths.iter().sum();
-    // Joining reads everything twice: once to prepare the parts, once to join them.
     let work = if files.len() > 1 { length * 2.0 } else { length };
-    // `done`: seconds of video finished by the commands before this one.
     let run = |title: &str, args: &[String], out: Option<String>, done: f64| -> Result<(), String> {
         let mut args = args.to_vec();
         if let Some(o) = out.as_deref() {
@@ -147,7 +132,6 @@ fn remux_merge_files(files: &[String], fmt: &str, on_progress: &dyn Fn(f64)) -> 
         cmd.args(["-nostdin", "-progress", "pipe:1"]).args(args);
         cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
         let result = cmd.spawn().and_then(|mut child| {
-            // Read both at once: FFmpeg stops when one of them is full.
             let errors = child.stderr.take().map(|mut e| {
                 std::thread::spawn(move || {
                     let mut text = Vec::new();
@@ -196,7 +180,6 @@ fn remux_merge_files(files: &[String], fmt: &str, on_progress: &dyn Fn(f64)) -> 
         "mov" => "mov",
         _ => "mp4",
     };
-    // Re-saves one file into a container with every track kept. TS problems are only a warning.
     let remux_args_for = |f: &str, out: &str, part_ext: &str| -> Vec<String> {
         let mut args: Vec<String> = vec![
             "-y".into(), "-hide_banner".into(), "-loglevel".into(), if part_ext == "ts" { "warning" } else { "error" }.into(),
@@ -205,7 +188,6 @@ fn remux_merge_files(files: &[String], fmt: &str, on_progress: &dyn Fn(f64)) -> 
             "-map".into(), "0:a?".into(),
         ];
         match part_ext {
-            // MP4/MOV only hold text subtitles as mov_text; TS holds none of the usual ones.
             "mp4" | "mov" => args.extend(["-map".into(), "0:s?".into(), "-c".into(), "copy".into(), "-c:s".into(), "mov_text".into(),
                 "-video_track_timescale".into(), "90000".into()]),
             "ts" => args.extend(["-c".into(), "copy".into()]),
@@ -215,7 +197,6 @@ fn remux_merge_files(files: &[String], fmt: &str, on_progress: &dyn Fn(f64)) -> 
         args
     };
     let remux_args = |f: &str, out: &str| remux_args_for(f, out, part_ext);
-    // After an error: try half a second in the other containers, so only one that works is suggested.
     let explain = |f: &str, output: String| -> RemuxError {
         let works: Vec<&str> = ["mp4", "mov", "mkv"]
             .into_iter()
@@ -243,7 +224,6 @@ fn remux_merge_files(files: &[String], fmt: &str, on_progress: &dyn Fn(f64)) -> 
     let dir = first_p.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|| ".".to_string());
     let stem = first_p.file_stem().and_then(|s| s.to_str()).unwrap_or("video").to_string();
 
-    // One file: a plain remux, nothing to join.
     if files.len() == 1 {
         let out = crate::media::cutter::free_output_path(&dir, &format!("{}_remux", stem), fmt);
         let out_str = out.to_string_lossy().to_string();
@@ -251,7 +231,6 @@ fn remux_merge_files(files: &[String], fmt: &str, on_progress: &dyn Fn(f64)) -> 
         return match run("Remux", &args, Some(out_str.clone()), 0.0) {
             Ok(()) => Ok(out_str),
             Err(e) => {
-                // FFmpeg leaves an empty or unusable file behind.
                 let _ = std::fs::remove_file(&out);
                 Err(explain(first, e))
             }
@@ -311,10 +290,7 @@ fn remux_merge_files(files: &[String], fmt: &str, on_progress: &dyn Fn(f64)) -> 
     }
 }
 
-/// Remuxes every file on its own; one that fails does not stop the others. Returns the saved files
-/// and the errors. `on_progress` gets percent of the whole job and which file it is on (from 1).
 fn remux_each_file(files: &[String], fmt: &str, on_progress: &dyn Fn(f64, usize)) -> (Vec<String>, Vec<RemuxError>) {
-    // A file whose length is unknown still counts a little, so the bar can't divide by zero.
     let lengths: Vec<f64> = files
         .iter()
         .map(|f| crate::media::probe::probe_video(f).map(|p| p.duration).unwrap_or(0.0).max(1.0))
@@ -349,7 +325,6 @@ pub fn RemuxMergeModal(
         }
     });
     let mut out_format = use_signal(|| "mp4".to_string());
-    // Only asked with 2 or more videos: one video can only be remuxed.
     let mut merge = use_signal(|| false);
     let mut is_working = use_signal(|| false);
     let mut work_label = use_signal(|| "Remuxing".to_string());
@@ -374,7 +349,6 @@ pub fn RemuxMergeModal(
         });
     };
 
-    // With several videos the progress and the result can be below the edge of the window.
     let show_result = || {
         let _ = dioxus::document::eval(
             "setTimeout(() => document.getElementById('hc-remux-result')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 100);",
@@ -411,7 +385,6 @@ pub fn RemuxMergeModal(
                     Err(e) => (Vec::new(), vec![e]),
                 }
             });
-            // Ends when the job is done and drops its sender.
             while let Some((p, file)) = rx.recv().await {
                 progress.set(p);
                 if count > 1 && !join {
@@ -518,7 +491,6 @@ pub fn RemuxMergeModal(
                     }
                 }
 
-                // Same height for the hint, the progress and the result, so the window does not jump.
                 div { id: "hc-remux-result", class: "space-y-2", style: "min-height: 80px;",
                     if *is_working.read() {
                         ToolProgressBar {
@@ -616,13 +588,11 @@ fn parse_timestamp_ms(s: &str) -> Option<u64> {
 pub fn parse_chapter_content(raw_content: &str) -> Option<(usize, String)> {
     let content = raw_content.trim_start_matches('\u{feff}');
 
-    // 1. Check for FFmpeg metadata (;FFMETADATA1 or [CHAPTER])
     let ff_chap_count = content
         .lines()
         .filter(|l| l.trim().eq_ignore_ascii_case("[CHAPTER]"))
         .count();
     if ff_chap_count > 0 {
-        // Clean out any [STREAM] blocks so audio/video stream tags are never mapped into chapters
         let mut clean = String::from(";FFMETADATA1\n\n");
         let mut in_chapter = false;
         for line in content.lines() {
@@ -640,7 +610,6 @@ pub fn parse_chapter_content(raw_content: &str) -> Option<(usize, String)> {
         return Some((ff_chap_count, clean));
     }
 
-    // 2. Check for OGM format (CHAPTER01=... CHAPTER01NAME=...)
     let mut ogm_times: std::collections::BTreeMap<u32, u64> = std::collections::BTreeMap::new();
     let mut ogm_names: std::collections::BTreeMap<u32, String> = std::collections::BTreeMap::new();
     for line in content.lines() {
@@ -687,7 +656,6 @@ pub fn parse_chapter_content(raw_content: &str) -> Option<(usize, String)> {
         return Some((count, out));
     }
 
-    // 3. Matroska XML chapters format (<ChapterAtom>, <ChapterTimeStart>, <ChapterString>)
     if content.contains("<ChapterAtom>") || content.contains("<ChapterTimeStart>") {
         let mut entries: Vec<(u64, String)> = Vec::new();
         let mut cur_time: Option<u64> = None;
@@ -724,7 +692,6 @@ pub fn parse_chapter_content(raw_content: &str) -> Option<(usize, String)> {
         }
     }
 
-    // 4. CUE Sheet format (TRACK 01 AUDIO, TITLE "...", INDEX 01 mm:ss:ff)
     if content.contains("INDEX 01") {
         let mut entries: Vec<(u64, String)> = Vec::new();
         let mut cur_title = String::new();
@@ -768,7 +735,6 @@ pub fn parse_chapter_content(raw_content: &str) -> Option<(usize, String)> {
         }
     }
 
-    // 5. Timestamp-based plain text lines (e.g. "00:00:00 Intro", "00:02:15 - Part 1", "0:00 Intro", "Intro - 00:00")
     let mut entries: Vec<(u64, String)> = Vec::new();
     for line in content.lines() {
         let t = line.trim();
@@ -778,7 +744,6 @@ pub fn parse_chapter_content(raw_content: &str) -> Option<(usize, String)> {
         let words: Vec<&str> = t.split_whitespace().collect();
         if words.is_empty() { continue; }
 
-        // Check if first word is a timestamp (e.g. "00:00:00 Intro" or "[00:00:00] Intro")
         if let Some(ms) = parse_timestamp_ms(words[0]) {
             let title = words[1..].join(" ").trim_start_matches(['-', ':', ' ']).trim().to_string();
             let final_title = if title.is_empty() { format!("Chapter {}", entries.len() + 1) } else { title };
@@ -786,7 +751,6 @@ pub fn parse_chapter_content(raw_content: &str) -> Option<(usize, String)> {
             continue;
         }
 
-        // Check if second word is a timestamp (e.g. "1. 00:00:00 Intro" or "1 - 00:00 Intro")
         if words.len() >= 2 {
             if let Some(ms) = parse_timestamp_ms(words[1]) {
                 let title = words[2..].join(" ").trim_start_matches(['-', ':', ' ']).trim().to_string();
@@ -796,7 +760,6 @@ pub fn parse_chapter_content(raw_content: &str) -> Option<(usize, String)> {
             }
         }
 
-        // Check if last word is a timestamp (e.g. "Intro 00:00:00" or "Intro - [00:02:15]")
         if let Some(last) = words.last() {
             if let Some(ms) = parse_timestamp_ms(last) {
                 let title = words[..words.len() - 1].join(" ").trim_end_matches(['-', ':', ' ']).trim().to_string();
@@ -830,14 +793,12 @@ pub fn parse_chapter_content(raw_content: &str) -> Option<(usize, String)> {
 pub fn parse_chapter_file(path: &std::path::Path) -> Option<(usize, String)> {
     let bytes = std::fs::read(path).ok()?;
     let content = if bytes.starts_with(&[0xFF, 0xFE]) {
-        // UTF-16 LE
         let u16s: Vec<u16> = bytes[2..]
             .chunks_exact(2)
             .map(|c| u16::from_le_bytes([c[0], c[1]]))
             .collect();
         String::from_utf16_lossy(&u16s)
     } else if bytes.starts_with(&[0xFE, 0xFF]) {
-        // UTF-16 BE
         let u16s: Vec<u16> = bytes[2..]
             .chunks_exact(2)
             .map(|c| u16::from_be_bytes([c[0], c[1]]))
@@ -929,7 +890,7 @@ mod remux_tests {
         let e = explain_remux_error(output, "mp4", &["mov", "mkv"]);
         assert_eq!(e.title, "ProRes video can't go into MP4 without re-encoding");
         assert_eq!(e.advice.unwrap(), "Choose .mov or .mkv as the container. If you need MP4, export the video in the Export window with Full re-encode.");
-        assert_eq!(e.output, ""); // explained, so no FFmpeg text
+        assert_eq!(e.output, "");
 
         let e = explain_remux_error("Could not find tag for codec wmav2 in stream #1, codec not", "mp4", &["mkv"]);
         assert_eq!(e.title, "WMA sound can't go into MP4 without re-encoding");

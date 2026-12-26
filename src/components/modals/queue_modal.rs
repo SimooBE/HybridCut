@@ -13,7 +13,6 @@ pub const WHEN_DONE_OPTIONS: [(&str, &str); 7] = [
     ("quit", "Quit HybridCut"),
 ];
 
-/// Job name without the old " [MODE]" suffix (older queues stored the mode in the name).
 fn display_job_name(name: &str) -> String {
     for tag in [" [FAST]", " [SMART]", " [ACCURATE]"] {
         if let Some(stripped) = name.strip_suffix(tag) {
@@ -23,7 +22,6 @@ fn display_job_name(name: &str) -> String {
     name.to_string()
 }
 
-/// Plain-language cutting mode.
 fn mode_label(mode: &str) -> &'static str {
     match mode {
         "fast" => "Lossless",
@@ -32,7 +30,6 @@ fn mode_label(mode: &str) -> &'static str {
     }
 }
 
-/// Readable encoder name, e.g. "h264_nvenc" -> "H.264 (NVENC)".
 fn encoder_label(enc: &str) -> String {
     let e = enc.to_lowercase();
     let codec = if e.contains("264") {
@@ -66,7 +63,6 @@ pub enum QueueConfirmType {
     ClearSelected,
 }
 
-/// The full error report of a failed job (copied, and shown in the details box).
 fn job_error_report(job: &CutJob) -> String {
     format!(
         "=== HybridCut Job Error ===\nJob: {}\nStatus: {}\nMode: {}\nVideo Encoder: {}\nAudio Action: {}{}\nSource: {}\nOutput: {}\nError Details:\n{}",
@@ -162,7 +158,6 @@ pub fn BatchQueueModal(
     on_close: EventHandler<()>,
 ) -> Element {
     let copied_job_id = use_signal(|| None::<String>);
-    // Failed job whose full error is shown in the details box.
     let mut error_details_job = use_signal(|| None::<CutJob>);
     let selected_job_ids = use_signal(HashSet::<String>::new);
     let is_when_done_open = use_signal(|| false);
@@ -179,10 +174,6 @@ pub fn BatchQueueModal(
 
     let total_len = job_list.len();
 
-    // The overall bar follows the current batch only: jobs still to do, plus jobs finished since
-    // the oldest of them was added. Exports finished before that (an earlier batch) don't count,
-    // otherwise a new export would start at 50% next to an old finished one.
-    // Times are compared in seconds (created_at is stored in ms, completed_at in s).
     let to_secs = |t: u64| -> u64 { if t > 100_000_000_000 { t / 1000 } else { t } };
     let is_unfinished = |j: &CutJob| j.status == "running" || j.status == "queued";
     let batch_jobs: Vec<CutJob> = match job_list
@@ -208,7 +199,7 @@ pub fn BatchQueueModal(
             match job.status.as_str() {
                 "queued" => 0.0,
                 "running" => job.progress.clamp(0.0, 100.0),
-                _ => 100.0, // done, failed or cancelled: nothing left to do
+                _ => 100.0,
             }
         }).sum();
         sum / (batch_len as f64)
@@ -218,7 +209,6 @@ pub fn BatchQueueModal(
 
     let cur_paused = *is_paused.read();
     let cur_when_done = when_done_action.read().clone();
-    // A ticked job can be gone by now.
     let sel_ids: HashSet<String> = selected_job_ids.read().iter().filter(|id| job_list.iter().any(|j| &j.id == *id)).cloned().collect();
     let is_all_selected = total_len > 0 && sel_ids.len() == total_len;
 
@@ -239,8 +229,6 @@ pub fn BatchQueueModal(
         }
     };
 
-    // Overall progress line: shown whenever the queue has jobs (a quick lossless export finishes
-    // in a second or two, so it must stay visible after the job is done).
     let show_progress = total_len > 0;
     let progress_label = if let Some(ref aj) = active_job {
         if cur_paused {
@@ -296,7 +284,6 @@ pub fn BatchQueueModal(
 
     let start_btn_label = if cur_paused { "Resume" } else { "Start" };
 
-    // Resuming is done with the Start/Resume button, so Pause is only for pausing.
     let is_pause_disabled = cur_paused || running.is_empty();
     let is_stop_disabled = running.is_empty();
 
@@ -962,7 +949,6 @@ fn QueueRow(
                 span { class: "text-[12px] {status_class}", "{status_text}" }
             }
 
-            // Progress: live while processing, full once done
             div { class: "flex items-center gap-2",
                 if is_running || is_done {
                     div { class: "flex-1 h-1.5 bg-zinc-800 rounded-full overflow-hidden",

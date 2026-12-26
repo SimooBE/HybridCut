@@ -227,8 +227,6 @@ pub fn get_frame_at_time(video_path: &str, time_sec: f64) -> Option<String> {
     None
 }
 
-/// Strips unwanted FFmpeg/FFprobe banner headers (version, build config, library list)
-/// from raw stderr output so that error messages shown to users are clean and concise.
 pub fn clean_ffmpeg_error(raw_err: &str) -> String {
     let mut cleaned_lines = Vec::new();
     let mut skipping_banner = false;
@@ -289,7 +287,7 @@ pub fn cut_lossless(input_path: &str, start_sec: f64, end_sec: f64, output_path:
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        cmd.creation_flags(0x08000000);
     }
 
     if let Some(parent) = ffmpeg_bin.parent() {
@@ -324,9 +322,6 @@ pub fn cut_lossless(input_path: &str, start_sec: f64, end_sec: f64, output_path:
     Ok(output_path.to_string())
 }
 
-/// `dir/name.ext`, or `dir/name (2).ext`, `(3)`... when that file already exists, so an export
-/// never overwrites an earlier one.
-/// free_output_path for a file saved in the same folder as `src` (e.g. "video_synced.mp4").
 pub fn free_output_path_beside(src: &std::path::Path, name: &str, ext: &str) -> PathBuf {
     let dir = src
         .parent()
@@ -335,7 +330,6 @@ pub fn free_output_path_beside(src: &std::path::Path, name: &str, ext: &str) -> 
     free_output_path(&dir, name, ext)
 }
 
-/// A folder name that isn't taken yet: "name", else "name (2)", "name (3)"...
 pub fn free_dir_path(parent: &std::path::Path, name: &str) -> PathBuf {
     let first = parent.join(name);
     if !first.exists() {
@@ -364,7 +358,6 @@ pub fn free_output_path(dir: &str, name: &str, ext: &str) -> PathBuf {
     first
 }
 
-/// Rotation, flip and crop as filters. The crop comes last: it is chosen on the turned picture.
 pub fn frame_filters(settings: &crate::state::ExportSettings, metadata: &VideoMetadata) -> Vec<String> {
     let mut filters: Vec<String> = Vec::new();
     let has_crop = settings.aspect_ratio_crop != "original"
@@ -430,7 +423,6 @@ pub fn frame_filters(settings: &crate::state::ExportSettings, metadata: &VideoMe
     filters
 }
 
-/// Replaces "remove black borders" by the crop it stands for. True when there are borders.
 pub fn find_black_borders(settings: &mut crate::state::ExportSettings, source_file: &str, metadata: &VideoMetadata) -> bool {
     if settings.aspect_ratio_crop != "black-borders" {
         return false;
@@ -443,8 +435,6 @@ pub fn find_black_borders(settings: &mut crate::state::ExportSettings, source_fi
     found
 }
 
-/// Loudness normalization filter. loudnorm outputs 192 kHz audio, so it is resampled back to the
-/// source rate (otherwise AAC would come out at 96 kHz).
 fn loudnorm_filter(target_lufs: f64, metadata: &VideoMetadata) -> String {
     let rate = metadata
         .streams
@@ -456,10 +446,6 @@ fn loudnorm_filter(target_lufs: f64, metadata: &VideoMetadata) -> String {
     format!("loudnorm=I={}:TP=-1.0:LRA=11,aresample={}", target_lufs, rate)
 }
 
-/// AVI has no presentation timestamps, so stream-copying it (DivX/Xvid with B-frames) into
-/// MKV/MP4 fails with "Can't write packet with unknown timestamp". `+genpts` rebuilds them.
-/// DVD VOB/MPG hits the same error after a seek (the first audio packet has no timestamp).
-/// Input option: goes before `-i`.
 pub fn copy_input_fixes(source_file: &str) -> Vec<String> {
     let is_avi = std::path::Path::new(source_file)
         .extension()
@@ -477,8 +463,6 @@ pub fn copy_input_fixes(source_file: &str) -> Vec<String> {
     }
 }
 
-/// DivX/Xvid "packed B-frames" only work in AVI; this undoes them without re-encoding when a
-/// copied MPEG-4 video goes into another container. Output option.
 fn copy_video_bsf(metadata: &VideoMetadata, out_ext: &str) -> Vec<String> {
     if metadata.video_codec.eq_ignore_ascii_case("mpeg4") && !out_ext.eq_ignore_ascii_case("avi") {
         vec!["-bsf:v".to_string(), "mpeg4_unpack_bframes".to_string()]
@@ -487,14 +471,8 @@ fn copy_video_bsf(metadata: &VideoMetadata, out_ext: &str) -> Vec<String> {
     }
 }
 
-/// Video bitstream filter for a Lossless export. On top of `copy_video_bsf`: a copy that starts at an
-/// open-GOP keyframe (DVD/TV MPEG-2, some H.264/HEVC) keeps a few frames that come after the
-/// keyframe in the file but are shown before it. They need the previous GOP, which was cut away,
-/// so players skip them, but they still count as frames. Drop them.
 fn lossless_video_bsf(metadata: &VideoMetadata, out_ext: &str, source_file: &str) -> Vec<String> {
     let bsf = copy_video_bsf(metadata, out_ext);
-    // VOB/MPG get their timestamps rebuilt (+genpts); dropping by timestamp there removed the
-    // wrong frames, so they keep the hidden frames (players skip them anyway).
     if !bsf.is_empty() || !copy_input_fixes(source_file).is_empty() {
         return bsf;
     }
@@ -506,23 +484,6 @@ fn lossless_video_bsf(metadata: &VideoMetadata, out_ext: &str, source_file: &str
     }
 }
 
-/// `-ss` and `-t` for a Lossless (stream-copy) cut, so the copy starts exactly at the keyframe
-/// at or before the In point and ends without a gap. `start`/`end` keep ffmpeg's meaning
-/// (seconds from the file's start time). Falls back to (`start`, `end - start`) when the
-/// packets can't be read.
-///
-/// Start: a plain `-ss start` misses the keyframe in two ways:
-/// - When the video has B-frames, ffmpeg seeks somewhat earlier than asked (not in MP4/MOV),
-///   so an In point just after a keyframe started one GOP early. Seeking to the middle of the
-///   GOP lands on the right keyframe.
-/// - TS/VOB/MPG seek by timestamp search, not to a keyframe, so the copy waited for the next
-///   keyframe and started after the In point. Seeking just before the keyframe fixes that.
-///
-/// End: a plain `-t` stops by decode order. With B-frames that kept frames from after the Out
-/// point and could drop one before it (…519, 520, 522). The copy now stops after the last frame
-/// before Out and only runs on if a frame would otherwise be missing.
-/// Returns (seek, duration, real start): the copy begins at the keyframe `real start` (seconds),
-/// which is where chapter times must be measured from.
 fn fast_copy_range(source_file: &str, start: f64, end: f64, metadata: &VideoMetadata) -> (f64, f64, f64) {
     let fallback = (start, (end - start).max(0.001), start);
     let ffprobe_bin = crate::media::probe::get_ffprobe_path();
@@ -539,7 +500,6 @@ fn fast_copy_range(source_file: &str, start: f64, end: f64, metadata: &VideoMeta
         }
         Some(String::from_utf8_lossy(&out.stdout).to_string())
     };
-    // Video packets (pts, dts, keyframe) in decode order, inside [from, to] absolute seconds.
     let read_packets = |from: f64, to: f64| -> Option<(i32, Vec<(f64, f64, bool)>)> {
         let interval = format!("{:.6}%{:.6}", from.max(0.0), to);
         let mut args = copy_input_fixes(source_file);
@@ -589,7 +549,6 @@ fn fast_copy_range(source_file: &str, start: f64, end: f64, metadata: &VideoMeta
         Some((has_b_frames, packets))
     };
 
-    // ffprobe's read window is in absolute timestamps; ffmpeg's -ss is relative to this.
     let file_start = file_start_time(source_file);
     let fps = if metadata.fps > 0.0 { metadata.fps } else { 30.0 };
     let start_abs = start + file_start;
@@ -602,7 +561,6 @@ fn fast_copy_range(source_file: &str, start: f64, end: f64, metadata: &VideoMeta
             let mut keyframes: Vec<f64> = packets.iter().filter(|p| p.2).map(|p| p.0).collect();
             keyframes.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
             keyframes.dedup();
-            // `start` is the time of the frame shown at In: a keyframe there still counts.
             if let Some(i) = keyframes.iter().rposition(|&k| k <= start_abs + 0.002) {
                 let kf = keyframes[i];
                 let ext = std::path::Path::new(source_file)
@@ -615,12 +573,8 @@ fn fast_copy_range(source_file: &str, start: f64, end: f64, metadata: &VideoMeta
                     "ts" | "m2ts" | "mts" | "m2t" | "tp" | "trp" | "vob" | "mpg" | "mpeg"
                 );
                 let seek_abs = if i == 0 && start_abs < 30.0 {
-                    // The first keyframe of the file: no seek. In many AVI files a seek skips it,
-                    // and the copy has no picture.
                     file_start
                 } else if timestamp_seek {
-                    // Land between the previous keyframe and this one: the copy starts here. These
-                    // files are searched by decode time, which is a few frames before the display time.
                     let delay = packets.iter().find(|p| p.0 == kf).map(|p| (p.0 - p.1).clamp(0.0, 0.5)).unwrap_or(0.0);
                     let margin = delay + if i > 0 { ((kf - keyframes[i - 1]) / 2.0).min(0.1) } else { 0.1 };
                     let back_off = if has_b_frames > 0 { 3.0 / 23.0 } else { 0.0 };
@@ -638,9 +592,6 @@ fn fast_copy_range(source_file: &str, start: f64, end: f64, metadata: &VideoMeta
         }
     }
 
-    // Keep packets in decode order up to the last frame shown before `end`, then extend while a
-    // frame shown before the last kept one is still missing. Usually this ends exactly at
-    // Out - 1; with open-GOP video (DVD) it can end a frame or two after Out, without a gap.
     let mut stop_abs = end_abs;
     if let Some((_, packets)) = read_packets(end_abs - 3.0, end_abs + 3.0) {
         if let Some(mut j) = packets.iter().rposition(|p| p.0 < end_abs - 0.002) {
@@ -662,9 +613,6 @@ fn fast_copy_range(source_file: &str, start: f64, end: f64, metadata: &VideoMeta
     (seek, duration, real_start)
 }
 
-/// The source's chapters moved to a clip that starts at `clip_start` (seconds in the source) and
-/// lasts `clip_len`: shifted, trimmed to the clip, and those outside it dropped. Written as an
-/// FFmpeg metadata file for `-map_chapters`. None when no chapter falls inside the clip.
 fn write_clip_chapters(chapters: &[crate::state::ChapterMetadata], clip_start: f64, clip_len: f64) -> Option<PathBuf> {
     let esc = |t: &str| {
         let mut o = String::new();
@@ -705,15 +653,11 @@ fn write_clip_chapters(chapters: &[crate::state::ChapterMetadata], clip_start: f
     Some(path)
 }
 
-/// Keyframe interval (`-g`) for full re-encodes: ~1 second, clamped to 24..=60 frames.
-/// Without `-g`, x264/x265/NVENC default to 250-frame GOPs (5-10s between keyframes),
-/// which makes seeking sluggish in players like MPC-BE and HybridCut on high-res video.
 pub(crate) fn reencode_gop_frames(fps: f64) -> u32 {
     let valid_fps = if fps.is_finite() && fps > 0.0 { fps } else { 30.0 };
     valid_fps.round().clamp(24.0, 60.0) as u32
 }
 
-/// Parses an audio bitrate string like `"192k"`, `"128k"`, `"320"`, `"1.5m"` into kbps.
 pub fn parse_audio_bitrate_kbps(bitrate: &str) -> f64 {
     let s = bitrate.trim().to_ascii_lowercase();
     if s.is_empty() {
@@ -733,35 +677,19 @@ pub fn parse_audio_bitrate_kbps(bitrate: &str) -> f64 {
     }
 }
 
-/// Computes the target video bitrate (kbps) to fit `duration_secs` within `target_mb` megabytes.
-/// Reserves a 6% safety margin for container muxing overhead and VBR variance so the exported
-/// file reliably stays at or under strict upload limits (e.g. Discord 10 MB / 25 MB).
 pub fn compute_target_video_bitrate_kbps(target_mb: f64, duration_secs: f64, audio_kbps: f64) -> u32 {
     let mb = if target_mb.is_finite() && target_mb > 0.0 { target_mb } else { 25.0 };
     let dur = if duration_secs.is_finite() && duration_secs > 0.5 { duration_secs } else { 0.5 };
     let aud = if audio_kbps.is_finite() && audio_kbps >= 0.0 { audio_kbps } else { 0.0 };
-    // 1 MB = 1,000,000 bytes = 8,000,000 bits; 0.94 leaves 6% headroom for container + VBR spikes.
     let total_kbps = (mb * 8_000.0 * 0.94) / dur;
     (total_kbps - aud).clamp(100.0, 200_000.0).round() as u32
 }
 
-/// Absolute `-display_rotation` value (degrees counter-clockwise, ffmpeg's convention) for a
-/// stream-copy export. `existing_rotation` is the source's display-matrix rotation as ffprobe reports
-/// it (also counter-clockwise); `cw_degrees` is the user's extra clockwise rotation from the player.
-/// `-display_rotation` replaces the source value, so both must be combined: result = existing - cw.
 pub fn get_display_rotation_ccw(cw_degrees: i32, existing_rotation: i32) -> String {
     let ccw = ((existing_rotation - cw_degrees) % 360 + 360) % 360;
     ccw.to_string()
 }
 
-/// Chooses a safe `-pix_fmt` for Full Re-encode given the target encoder and source pixel format.
-/// - H.264 encoders (`h264_nvenc`, `h264_qsv`, `h264_amf`, `libx264`): always `yuv420p` (8-bit),
-///   preventing hardware "10 bit encode not supported" crashes and unplayable High 10 output.
-/// - Hardware HEVC/AV1 and SVT-AV1: keep 10-bit (`yuv420p10le`) for 10/12-bit sources (including
-///   4:2:2/4:4:4 camera files like ProRes 422 / Sony / Canon) and normalize 8-bit 4:2:2/4:4:4/RGB
-///   to `yuv420p`.
-/// - Software `libx265` / `libvpx-vp9`: normalize RGB/paletted/gray formats to 4:2:0 while leaving
-///   standard YUV formats intact.
 pub fn safe_reencode_pix_fmt(encoder: &str, src_pix_fmt: Option<&str>) -> Option<&'static str> {
     let enc = encoder.to_ascii_lowercase();
     let src = src_pix_fmt.unwrap_or("").trim().to_ascii_lowercase();
@@ -793,9 +721,6 @@ pub fn safe_reencode_pix_fmt(encoder: &str, src_pix_fmt: Option<&str>) -> Option
     None
 }
 
-/// Falls back from a hardware video encoder to its matching CPU encoder when dimensions exceed
-/// hardware limits (e.g. >4096px for H.264 NVENC/QSV/AMF, >8192px for HEVC/AV1 HW, or tiny
-/// clips <160px where hardware encoders refuse to initialize).
 pub fn resolve_safe_reencode_encoder(encoder: &str, width: u32, height: u32) -> String {
     if width == 0 || height == 0 {
         return encoder.to_string();
@@ -819,8 +744,6 @@ pub fn resolve_safe_reencode_encoder(encoder: &str, width: u32, height: u32) -> 
     encoder.to_string()
 }
 
-/// Returns true if any selected audio track uses a codec that cannot be stream-copied into
-/// `out_ext` (for example PCM, Vorbis, WMA, TrueHD, ADPCM, or DTS into MP4/M4V).
 pub fn audio_incompatible_with_container(
     metadata: &VideoMetadata,
     out_ext: &str,
@@ -870,9 +793,6 @@ pub fn audio_incompatible_with_container(
     false
 }
 
-/// Builds an FFmpeg `afade` in+out filter for clip edges (e.g. 25 ms de-click, 500 ms, or 1000 ms).
-/// Automatically clamps the fade length to at most 45% of `clip_duration_secs` so fade-in and
-/// fade-out never overlap on very short clips. Returns `None` when `fade_ms == 0`.
 pub fn audio_edge_fade_filter(fade_ms: u32, clip_duration_secs: f64) -> Option<String> {
     if fade_ms == 0 || !clip_duration_secs.is_finite() || clip_duration_secs <= 0.02 {
         return None;
@@ -1041,7 +961,6 @@ pub struct ProbedStreamInfo {
     pub profile: String,
     pub has_b_frames: i32,
     pub start_time: f64,
-    /// ffprobe field_order: "progressive", "tt", "bb", "tb", "bt" or empty when unknown.
     pub field_order: String,
 }
 
@@ -1092,10 +1011,6 @@ pub struct SmartExportPlan {
     pub head: Option<SmartHeadSegment>,
     pub mid: Option<SmartMidSegment>,
     pub tail: Option<SmartTailSegment>,
-    /// Seconds between the requested cut start and the first video frame when the cut starts
-    /// before the video stream begins (e.g. MKV video starting at 0.085s while audio starts
-    /// at 0.0s). The video necessarily starts at its first frame, so audio must be trimmed by
-    /// the same amount to stay in sync. 0.0 for all regular cuts.
     pub video_lead_in: f64,
 }
 
@@ -1214,8 +1129,6 @@ fn probe_packets_window(
         });
     }
 
-    // Back-fill strictly monotonic DTS if a container omitted leading DTS values (e.g. MKV omits
-    // the first `has_b_frames` packet DTS values at the start of a stream or interval).
     if let Some(valid_idx) = first_valid_dts_idx {
         if valid_idx > 0 && valid_idx < packets.len() {
             let step = if packets[0].duration > 0 {
@@ -1258,9 +1171,6 @@ pub fn plan_smart_export(
     let frame_dur = 1.0 / fps;
     let snap_tol = 0.4 * frame_dur;
 
-    // Cut times count from the file's start time, like ffmpeg's -ss, the player and the audio
-    // part of the export. Packet times from ffprobe are absolute, so shift the cut by that start
-    // (TV recordings and VOBs often start at 0.5 s, 1.4 s or even minutes, not 0).
     let ts_offset = file_start_time(source_file);
     let eff_start = start + ts_offset;
     let eff_end = end + ts_offset;
@@ -1281,7 +1191,6 @@ pub fn plan_smart_export(
     };
 
     let timescale = if stream_info.time_base_den <= 1000 {
-        // Matroska 1/1000 timebase: promote intermediate MP4 timescale to 90000 Hz or 30000 Hz
         90000
     } else {
         stream_info.time_base_den
@@ -1289,12 +1198,6 @@ pub fn plan_smart_export(
 
     let seek_base = stream_info.start_time.max(0.0);
 
-    // The video starts at the first frame at or after the In point. When the In point sits
-    // between frames (before the first frame of the file, or a fraction of a frame before a
-    // keyframe in files whose frames are not on the 0-based time grid, like TS/VOB), there are
-    // no frames in [eff_start, first_frame). A head recode there would produce an EMPTY file,
-    // which breaks the concat step. Start the video at that first frame and report the skipped
-    // lead-in so the audio starts at the same moment.
     let first_video_pts_time = packets
         .iter()
         .map(|p| p.pts_time)
@@ -1316,7 +1219,6 @@ pub fn plan_smart_export(
         .filter_map(|(i, p)| if p.is_keyframe { Some(i) } else { None })
         .collect();
 
-    // Helper: find primed pre-input seek anchor (1 GOP before target's GOP for Open-GOP priming)
     let find_prime_seek = |target_pts: f64| -> f64 {
         if kf_indices.is_empty() {
             return (target_pts - seek_base - 2.0).max(0.0);
@@ -1329,7 +1231,6 @@ pub fn plan_smart_export(
                 break;
             }
         }
-        // Back up 1 extra keyframe to prime Open-GOP references
         let prime_pos = gop_kf_pos.saturating_sub(1);
         let prime_pts = packets[kf_indices[prime_pos]].pts_time;
         if prime_pos == 0 && prime_pts <= seek_base + 0.5 {
@@ -1387,7 +1288,6 @@ pub fn plan_smart_export(
         last_kf_idx.filter(|&lkf| lkf > fkf_idx)
     };
 
-    // Analyze surviving packets of first_kf's GOP to normalize DTS and determine reorder_frames
     let scan_end = lkf_idx_opt.unwrap_or(packets.len()).min(fkf_idx + 120).min(packets.len());
     let surviving: Vec<&ProbedPacket> = packets[fkf_idx..scan_end]
         .iter()
@@ -1423,7 +1323,6 @@ pub fn plan_smart_export(
         .round()
         .clamp(0.0, 2.0) as i32;
 
-    // 1. Head segment: [eff_start, first_kf.pts)
     let head = if (first_kf.pts_time - eff_start) > snap_tol {
         Some(SmartHeadSegment {
             seek_arg: find_prime_seek(eff_start),
@@ -1436,17 +1335,12 @@ pub fn plan_smart_export(
         None
     };
 
-    // 2. Mid segment: [idx_first_kf, idx_last_kf) with leading RASL packets (pts < first_kf.pts) dropped
     let mid_seek = if fkf_idx == 0 && first_kf.pts_time <= seek_base + 0.5 {
         0.0
     } else {
         (first_kf.pts_time - seek_base - 0.05).max(0.0)
     };
 
-    // MKV has no decode time for its first packets, and ffprobe and ffmpeg fill it in with a
-    // rounding difference of a millisecond or so. An exact comparison then dropped the first
-    // keyframe, and with it every frame up to the next one. Half a frame of room is safe: the
-    // packet before the keyframe is a whole frame earlier.
     let first_dts_limit = first_kf.dts - avg_dur / 2;
 
     let (mid_bsf, mid_to, mid_dur) = if let Some(lkf_idx) = lkf_idx_opt {
@@ -1463,7 +1357,6 @@ pub fn plan_smart_export(
         );
         (
             bsf,
-            // Output -to with -copyts compares absolute timestamps.
             Some(last_kf.pts_time + 0.5),
             (last_kf.pts_time - first_kf.pts_time).max(0.001),
         )
@@ -1491,7 +1384,6 @@ pub fn plan_smart_export(
         duration: mid_dur,
     });
 
-    // 3. Tail segment: [tail_min_pkt.pts, eff_end)
     let tail = if let Some(lkf_idx) = lkf_idx_opt {
         let tail_min_pkt = packets[lkf_idx..]
             .iter()
@@ -1545,7 +1437,6 @@ pub fn get_smart_decode_anchor(
         return 0.0;
     }
 
-    // Packet times are absolute, `start` counts from the file's start.
     let file_start = file_start_time(source_file);
     let window_start = (start + file_start - 30.0).max(0.0);
     let window_end = start + file_start + 2.0;
@@ -1610,12 +1501,8 @@ pub fn are_smart_boundaries_safe(
     plan.head.is_none() && plan.tail.is_none() && plan.mid.is_some()
 }
 
-/// Video codecs Smart mode can handle: the cut edges are re-encoded with an encoder of the same
-/// codec, and everything between them is copied. MPEG-1/2 (DVD, TV recordings) and MPEG-4 Part 2
-/// (DivX/Xvid) are supported except in AVI, whose packets carry no presentation timestamps.
 pub fn smart_export_supported(metadata: &VideoMetadata) -> bool {
     let codec = metadata.video_codec.to_lowercase();
-    // The FFmpeg that comes with the ARM build can't encode VP9.
     if codec == "vp9" && cfg!(target_arch = "aarch64") {
         return false;
     }
@@ -1633,7 +1520,6 @@ pub fn smart_export_supported(metadata: &VideoMetadata) -> bool {
     false
 }
 
-/// Encoders without a CRF mode: quality is set with a fixed quantizer (`-q:v`, lower = better).
 fn is_qscale_encoder(encoder: &str) -> bool {
     matches!(encoder, "mpeg2video" | "mpeg1video" | "mpeg4")
 }
@@ -1663,8 +1549,6 @@ pub fn get_smart_encoder_and_crf(
         || (metadata.width.max(metadata.height) <= 8192 && metadata.width.min(metadata.height) >= 160);
 
     let encoder = if codec.contains("hevc") || codec.contains("h265") {
-        // Smart edges must match the source's pixel format: fall back to libx265 when the source
-        // uses 4:2:2/4:4:4/12-bit/RGB or dimensions outside hardware encoder limits.
         if !is_8_or_10bit_420 || !dims_ok_hevc_hw {
             "libx265".to_string()
         } else if requested.contains("nvenc") {
@@ -1681,11 +1565,8 @@ pub fn get_smart_encoder_and_crf(
     } else if codec.contains("av1") {
         "libsvtav1".to_string()
     } else if codec == "mpeg2video" || codec == "mpeg1video" || codec == "mpeg4" {
-        // Same codec as the source, so the re-encoded edges can be joined to the copied middle.
         codec.clone()
     } else {
-        // Hardware H.264 encoders only accept 8-bit 4:2:0 within 160..=4096px; fall back to
-        // libx264 for 10-bit H.264 (High 10), 4:2:2/4:4:4, or >4K/tiny clips.
         if !is_8bit_420 || !dims_ok_h264_hw {
             "libx264".to_string()
         } else if requested.contains("nvenc") {
@@ -1721,22 +1602,11 @@ pub fn get_smart_encoder_and_crf(
     (encoder, crf.to_string())
 }
 
-/// Translates a generic x264-style preset name (`ultrafast` … `veryslow`) into the
-/// speed/preset arguments that the given encoder actually understands.
-///
-/// FFmpeg encoders do not share a common `-preset` vocabulary:
-/// - `libx264` / `libx265` / `*_qsv`: x264-style names (QSV lacks `ultrafast`/`superfast`)
-/// - `*_nvenc`: `p1` … `p7`
-/// - `libsvtav1`: an integer `-2` … `13` (passing `fast` makes FFmpeg fail with
-///   "Unable to parse option value \"fast\"")
-/// - `libvpx-vp9`: no `-preset`; speed is controlled with `-deadline` + `-cpu-used`
-/// - `*_amf`: `speed` / `balanced` / `quality`
 pub fn encoder_preset_args(encoder: &str, preset: &str) -> Vec<String> {
     let enc = encoder.to_lowercase();
     let p = preset.trim().to_lowercase();
     let p = if p.is_empty() { "medium".to_string() } else { p };
 
-    // Normalize NVENC-style p1..p7 into an x264-like speed rank (0 = fastest .. 8 = slowest)
     let rank: usize = match p.as_str() {
         "ultrafast" | "p1" => 0,
         "superfast" => 1,
@@ -1761,12 +1631,10 @@ pub fn encoder_preset_args(encoder: &str, preset: &str) -> Vec<String> {
         let a = if rank <= 3 { "speed" } else if rank <= 5 { "balanced" } else { "quality" };
         vec![s("-quality"), s(a)]
     } else if enc == "libsvtav1" {
-        // SVT-AV1 v3+ maps presets above 10 down to 10, so cap there.
         let svt = ["10", "10", "10", "9", "8", "6", "5", "4", "2"][rank];
         vec![s("-preset"), s(svt)]
     } else if enc.starts_with("libvpx") {
         let cpu = ["8", "7", "6", "5", "4", "3", "2", "1", "0"][rank];
-        // `-b:v 0` is required for libvpx to treat `-crf` as true constant-quality mode.
         vec![
             s("-deadline"), s("good"),
             s("-cpu-used"), s(cpu),
@@ -1777,24 +1645,11 @@ pub fn encoder_preset_args(encoder: &str, preset: &str) -> Vec<String> {
         let x = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"][rank];
         vec![s("-preset"), s(x)]
     } else {
-        // Unknown encoder: don't risk passing an option it may reject.
         Vec::new()
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-/// MP4/MOV outputs get `-movflags +faststart`: the index (moov) goes to the start of the file, so
-/// players can begin playing immediately instead of reading to the end first (a black screen on
-/// big files). Inserted right before the output path, which must be the last argument.
-/// Options every final output gets (the output path is the last argument):
-/// - `-ignore_unknown`: tracks of an unknown type (camera telemetry, odd TS streams) are skipped
-///   instead of making the export fail.
-/// - `-max_muxing_queue_size`: files with subtitles, attachments or long gaps between packets don't
-///   fail with "Too many packets buffered for output stream".
-/// - `-tag:v hvc1` for HEVC in MP4/MOV: FFmpeg writes `hev1` by default, which Apple players
-///   (QuickTime, iPhone, Photos, Final Cut, Safari) refuse. Not when the command sets its own tag.
-/// - `-map_metadata 0`: keeps the original's metadata, recording date included.
-/// - `+faststart` for MP4/MOV: playback can start before the whole file is read.
 pub(crate) fn prepare_output_args(args: &mut Vec<String>, output_path: &str) {
     if args.last().map(|a| a != output_path).unwrap_or(true) {
         return;
@@ -1808,8 +1663,6 @@ pub(crate) fn prepare_output_args(args: &mut Vec<String>, output_path: &str) {
         args.insert(at, "4096".to_string());
         args.insert(at, "-max_muxing_queue_size".to_string());
     }
-    // FFmpeg's automatic metadata copy leaves out creation_time (the recording date); asking for
-    // the first input's metadata explicitly keeps it.
     if !args.iter().any(|a| a.starts_with("-map_metadata")) {
         let at = args.len() - 1;
         args.insert(at, "0".to_string());
@@ -1820,7 +1673,6 @@ pub(crate) fn prepare_output_args(args: &mut Vec<String>, output_path: &str) {
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    // Merge parts are temporary and get joined (and faststarted) afterwards.
     let is_temp_part = std::path::Path::new(output_path)
         .file_name()
         .and_then(|n| n.to_str())
@@ -1842,8 +1694,6 @@ pub(crate) fn prepare_output_args(args: &mut Vec<String>, output_path: &str) {
     }
 }
 
-/// HDR10 brightness information of a source (mastering display and content light level), as
-/// x265 options, so re-encoded HDR10 video keeps it. None when the source has none.
 pub fn hdr10_x265_params(source_file: &str) -> Option<String> {
     static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Option<String>>>> =
         std::sync::OnceLock::new();
@@ -1865,7 +1715,6 @@ pub fn hdr10_x265_params(source_file: &str) -> Option<String> {
     let result = cmd.output().ok().and_then(|out| {
         let json: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
         let side = json["frames"][0]["side_data_list"].as_array()?.clone();
-        // "34000/50000" -> 0.68
         let num = |v: &serde_json::Value| -> Option<f64> {
             let t = v.as_str()?;
             let (a, b) = t.split_once('/').unwrap_or((t, "1"));
@@ -1873,7 +1722,6 @@ pub fn hdr10_x265_params(source_file: &str) -> Option<String> {
             if b == 0.0 { None } else { Some(a / b) }
         };
         let md = side.iter().find(|d| d["side_data_type"] == "Mastering display metadata")?;
-        // x265 units: chromaticity in 0.00002, luminance in 0.0001 cd/m².
         let c = |k: &str| num(&md[k]).map(|v| (v * 50000.0).round() as u64);
         let l = |k: &str| num(&md[k]).map(|v| (v * 10000.0).round() as u64);
         let mut params = format!(
@@ -1894,8 +1742,6 @@ pub fn hdr10_x265_params(source_file: &str) -> Option<String> {
     result
 }
 
-/// True when the command writes HEVC video: encodes with an HEVC encoder, or copies the video of
-/// an HEVC input.
 fn output_is_hevc(args: &[String]) -> bool {
     if args.iter().any(|a| a == "-vn") {
         return false;
@@ -1914,7 +1760,6 @@ fn output_is_hevc(args: &[String]) -> bool {
     }
 }
 
-/// Video codec of the command's first input (for a concat list: its first file).
 fn first_input_video_codec(args: &[String]) -> Option<String> {
     let input = args.windows(2).find(|w| w[0] == "-i").map(|w| w[1].clone())?;
     let path = if input.to_ascii_lowercase().ends_with(".txt") {
@@ -1938,8 +1783,6 @@ fn first_input_video_codec(args: &[String]) -> Option<String> {
     if codec.is_empty() { None } else { Some(codec) }
 }
 
-/// A clip looped with "Loop clip" in the cut list plays its own content, [start, loop_end),
-/// over and over until its end. Returns (loop_end, clip length) for such a clip, None otherwise.
 fn clip_loop(seg: &crate::state::Segment, fps: f64) -> Option<(f64, f64)> {
     let loop_end = seg.loop_end?;
     let frame = 1.0 / fps.max(1.0);
@@ -1950,7 +1793,6 @@ fn clip_loop(seg: &crate::state::Segment, fps: f64) -> Option<(f64, f64)> {
     }
 }
 
-/// Plays `base_path` over and over until it lasts `total` seconds (stream copy, no quality loss).
 #[allow(clippy::too_many_arguments)]
 fn loop_file_to<F>(
     ffmpeg_bin: &std::path::Path,
@@ -1966,9 +1808,7 @@ fn loop_file_to<F>(
 where
     F: Fn(f64) + Send + Sync,
 {
-    // Half a frame short, so the first frame of a further repeat isn't included.
     let length = (total - 0.5 / fps.max(1.0)).max(0.001);
-    // A whole number of repeats needs no cut at the end. A cut there can leave a wrong frame or two.
     let repeats = (total / base_length.max(0.001)).round().max(1.0);
     let whole = (total - repeats * base_length).abs() < 0.5 / fps.max(1.0);
     let mut args: Vec<String> = vec![
@@ -2004,7 +1844,6 @@ where
     )
 }
 
-/// Runs one command. When it fails or is cancelled, the unfinished file it made is deleted.
 fn run_ffmpeg_command<F>(
     ffmpeg_bin: &std::path::Path,
     title: &str,
@@ -2018,7 +1857,6 @@ fn run_ffmpeg_command<F>(
 where
     F: Fn(f64) + Send + Sync,
 {
-    // Only a file this command makes itself: never one that was already there.
     let unfinished = target_path.filter(|p| !std::path::Path::new(p).exists());
     let result = run_ffmpeg_command_inner(
         ffmpeg_bin, title, args, target_path, cur_offset, seg_duration, total_cut_duration, progress_cb,
@@ -2053,7 +1891,6 @@ where
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
 
-    // Ensure -hide_banner is always present in FFmpeg command arguments
     let effective_args: Vec<String> = if !args.iter().any(|a| a == "-hide_banner") {
         let mut v = Vec::with_capacity(args.len() + 1);
         if let Some(first) = args.first() {
@@ -2126,7 +1963,6 @@ where
                 if let Ok(mut guard) = ACTIVE_CUT_PID.lock() {
                     *guard = None;
                 }
-                // Really ended, so its file is no longer in use.
                 let _ = child.kill();
                 let _ = child.wait();
                 crate::media::command_log::fail_command(&tracked_id, "Job was cancelled", None);
@@ -2200,7 +2036,6 @@ where
     Ok(())
 }
 
-/// Last `crop=w:h:x:y` reported by ffmpeg's cropdetect, in pixels.
 fn cropdetect_pixels(stderr: &str) -> Option<(u32, u32, u32, u32)> {
     let mut latest_crop = None;
     for line in stderr.lines() {
@@ -2228,7 +2063,6 @@ fn cropdetect_pixels(stderr: &str) -> Option<(u32, u32, u32, u32)> {
     latest_crop
 }
 
-/// Video size from ffmpeg's "Stream #... Video: ... 1920x1080" line (when the caller doesn't know it).
 fn stream_size_from_stderr(stderr: &str) -> Option<(u32, u32)> {
     for line in stderr.lines() {
         if line.contains("Stream #") && line.contains("Video:") {
@@ -2246,7 +2080,6 @@ fn stream_size_from_stderr(stderr: &str) -> Option<(u32, u32)> {
     None
 }
 
-/// Pixel crop -> normalized crop, or None when there's nothing worth removing.
 fn normalize_crop(
     (crop_w, crop_h, crop_x, crop_y): (u32, u32, u32, u32),
     src_w: u32,
@@ -2255,13 +2088,11 @@ fn normalize_crop(
     if src_w == 0 || src_h == 0 {
         return None;
     }
-    // No removable black borders if crop covers original dimensions or border is negligible (<= 16px)
     if (crop_w >= src_w && crop_h >= src_h)
         || ((src_w - crop_w.min(src_w)) <= 16 && (src_h - crop_h.min(src_h)) <= 16)
     {
         return None;
     }
-    // Guard against all-black frames or dark scene artifacts where crop shrinks to a tiny sliver (< 25% of frame)
     if crop_w < src_w / 4 || crop_h < src_h / 4 {
         return None;
     }
@@ -2295,8 +2126,6 @@ pub fn parse_cropdetect_output(
     normalize_crop(crop, src_w, src_h)
 }
 
-/// cropdetect on a short stretch starting at `seek_time`: the area with picture there, in pixels,
-/// plus the video size ffmpeg reported.
 fn run_cropdetect_sample(
     ffmpeg_bin: &std::path::Path,
     source_file: &str,
@@ -2325,7 +2154,7 @@ fn run_cropdetect_sample(
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        cmd.creation_flags(0x08000000);
     }
 
     let output = cmd.args(&args).output().ok()?;
@@ -2333,10 +2162,6 @@ fn run_cropdetect_sample(
     Some((cropdetect_pixels(&stderr)?, stream_size_from_stderr(&stderr)))
 }
 
-/// Black borders that are black in the WHOLE video. A single spot isn't enough: scenes can be dark
-/// at the edges, and some videos change shape partway (letterboxed intro, full-frame rest).
-/// cropdetect runs at 10 spots spread over the video and only what is black at all of them is
-/// cropped (the union of the picture areas). Completely dark spots are ignored.
 pub fn detect_black_border_crop(
     source_file: &str,
     width: u32,
@@ -2367,7 +2192,6 @@ pub fn detect_black_border_crop(
         None,
     );
 
-    // Run the spots in parallel; each ffmpeg only decodes 25 frames.
     let samples: Vec<((u32, u32, u32, u32), Option<(u32, u32)>)> = std::thread::scope(|scope| {
         let handles: Vec<_> = seeks
             .iter()
@@ -2393,8 +2217,7 @@ pub fn detect_black_border_crop(
         }
     };
 
-    // Union of the picture areas, skipping spots that were (almost) entirely dark.
-    let mut union: Option<(u32, u32, u32, u32)> = None; // x0, y0, x1, y1
+    let mut union: Option<(u32, u32, u32, u32)> = None;
     for ((w, h, x, y), _) in &samples {
         if *w < src_w / 4 || *h < src_h / 4 {
             continue;
@@ -2428,8 +2251,6 @@ pub fn detect_black_border_crop(
     }
 }
 
-/// HybridCut's own folder for joined (appended) videos. The user never sees these files: they are
-/// deleted when the video is closed or another one is opened, and leftovers at the next start.
 pub fn append_work_dir() -> std::path::PathBuf {
     std::env::var_os("LOCALAPPDATA")
         .map(std::path::PathBuf::from)
@@ -2438,17 +2259,13 @@ pub fn append_work_dir() -> std::path::PathBuf {
         .join("Append")
 }
 
-/// True when `path` is a joined video in HybridCut's own folder.
 pub fn is_append_work_file(path: &str) -> bool {
     std::path::Path::new(path).starts_with(append_work_dir())
 }
 
-/// Original folder of each joined working file (where the user's first video is).
 static APPEND_ORIGINS: std::sync::Mutex<Option<std::collections::HashMap<String, std::path::PathBuf>>> =
     std::sync::Mutex::new(None);
 
-/// The folder the user thinks of as "next to the video": for a joined working file that's the
-/// original video's folder, otherwise the file's own folder. Used for exports and snapshots.
 pub fn user_dir_for(path: &str) -> std::path::PathBuf {
     if let Ok(g) = APPEND_ORIGINS.lock() {
         if let Some(dir) = g.as_ref().and_then(|m| m.get(path)) {
@@ -2458,11 +2275,9 @@ pub fn user_dir_for(path: &str) -> std::path::PathBuf {
     std::path::Path::new(path).parent().map(|p| p.to_path_buf()).unwrap_or_default()
 }
 
-/// The real files each joined working file was made from, in order.
 static APPEND_SOURCES: std::sync::Mutex<Option<std::collections::HashMap<String, Vec<String>>>> =
     std::sync::Mutex::new(None);
 
-/// Source files of a joined working file (None for an ordinary video).
 pub fn append_sources_for(path: &str) -> Option<Vec<String>> {
     APPEND_SOURCES
         .lock()
@@ -2470,7 +2285,6 @@ pub fn append_sources_for(path: &str) -> Option<Vec<String>> {
         .and_then(|g| g.as_ref().and_then(|m| m.get(path).cloned()))
 }
 
-/// Deletes a joined working file (and its folder). Ignores anything outside HybridCut's folder.
 pub fn remove_append_work_file(path: &str) {
     if !is_append_work_file(path) {
         return;
@@ -2495,7 +2309,6 @@ pub fn remove_append_work_file(path: &str) {
     }
 }
 
-/// Removes joined working files left from an earlier session.
 pub fn clear_append_work_dir() {
     let _ = std::fs::remove_dir_all(append_work_dir());
 }
@@ -2512,7 +2325,6 @@ fn main_video_stream(p: &crate::media::probe::ProbeResult) -> Option<&crate::med
     p.streams.iter().find(|s| s.codec_type == "video" && !s.is_attached_pic)
 }
 
-/// Why `other` can't be joined to `base` without re-encoding, or None when it can.
 fn append_mismatch(base: &crate::media::probe::ProbeResult, other: &crate::media::probe::ProbeResult) -> Option<String> {
     let (bv, ov) = match (main_video_stream(base), main_video_stream(other)) {
         (Some(b), Some(o)) => (b, o),
@@ -2563,8 +2375,6 @@ fn append_mismatch(base: &crate::media::probe::ProbeResult, other: &crate::media
     None
 }
 
-/// Checks the files before appending. Ok(None): they can be joined losslessly. Ok(Some(reason)):
-/// they differ, so the joined video must be re-encoded. Err: a file couldn't be read.
 pub fn check_append(base_path: &str, others: &[String]) -> Result<Option<String>, String> {
     let base = crate::media::probe::probe_video(base_path)
         .map_err(|e| format!("Could not read {}: {}", file_label(base_path), e))?;
@@ -2583,14 +2393,9 @@ pub fn check_append(base_path: &str, others: &[String]) -> Result<Option<String>
 
 pub struct AppendResult {
     pub output_path: String,
-    /// Durations of the open video and each appended file, in timeline order.
     pub part_durations: Vec<f64>,
 }
 
-/// Joins `others` onto the end of `base_path` into a new file next to it (`name_appended.ext`).
-/// `reencode` false: lossless concat (stream copy). true: everything is re-encoded with the export
-/// panel's encoder and quality; appended videos are scaled/padded to the open video's frame size
-/// and frame rate, audio is converted to match, and files without audio get silence.
 pub fn append_videos<F>(
     base_path: &str,
     others: &[String],
@@ -2619,7 +2424,6 @@ where
     let base = &probes[0];
     let bv = main_video_stream(base).ok_or_else(|| "The open file has no video track.".to_string())?;
 
-    // Output next to the open video: name_appended.ext (name_appended_2.ext ... if taken).
     let base_p = Path::new(base_path);
     let origin_dir = user_dir_for(base_path);
     let stem = base_p.file_stem().and_then(|s| s.to_str()).unwrap_or("video").to_string();
@@ -2629,8 +2433,6 @@ where
     } else {
         base_ext.clone()
     };
-    // Hidden working file, keeping the original name (so exports are named after it):
-    // <HybridCut folder>/Append/<unique>/<name>.<ext>
     let work_sub = append_work_dir().join(format!(
         "{}_{}",
         std::process::id(),
@@ -2642,10 +2444,6 @@ where
     let ffmpeg_bin = get_ffmpeg_path();
 
     if !reencode {
-        // Files can store time in different units (e.g. audio 1/441000 vs 1/44100). The concat
-        // demuxer copies timestamps without converting them, which stretched one part's audio 10x.
-        // So every part is first re-saved losslessly into the same container with the same units,
-        // then those copies are joined.
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
@@ -2679,7 +2477,6 @@ where
             }
             args.extend(["-progress".into(), "pipe:1".into(), part_str.clone()]);
             parts.push(part.clone());
-            // First half of the progress bar: preparing the parts.
             if let Err(e) = run_ffmpeg_command(&ffmpeg_bin, "Append Videos (Prepare Part)", &args, None, offset, durations[i], total * 2.0, &progress_cb) {
                 cleanup(&parts);
                 return Err(e);
@@ -2722,7 +2519,6 @@ where
             return Err(e);
         }
     } else {
-        // Target: the open video's displayed size (rotation applied) and frame rate.
         let (mut w, mut h) = (bv.width.unwrap_or(1920), bv.height.unwrap_or(1080));
         if base.rotation.rem_euclid(180) == 90 {
             std::mem::swap(&mut w, &mut h);
@@ -2742,10 +2538,7 @@ where
         for path in &all {
             args.extend(["-i".into(), path.clone()]);
         }
-        // Every part gets the open video's colors, otherwise e.g. an SD clip joined to an HD video
-        // would be shown with the wrong ones.
         let colors: Vec<_> = all.iter().map(|p| crate::media::video_colors::video_colors(p)).collect();
-        // HDR joined with other kinds of video: everything becomes normal video.
         let mixed_hdr = colors.iter().any(|c| c.hdr != colors[0].hdr);
         let (target, color_tags) = if mixed_hdr && colors[0].hdr.is_some() {
             ("bt709", ",setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709".to_string())
@@ -2804,7 +2597,6 @@ where
     if let Ok(mut g) = APPEND_ORIGINS.lock() {
         g.get_or_insert_with(std::collections::HashMap::new).insert(out_str.clone(), origin_dir);
     }
-    // Real source files: appending onto a joined file continues its list.
     let mut sources = append_sources_for(base_path).unwrap_or_else(|| vec![base_path.to_string()]);
     sources.extend(others.iter().cloned());
     if let Ok(mut g) = APPEND_SOURCES.lock() {
@@ -2817,8 +2609,6 @@ where
     })
 }
 
-/// Runs the export, then (if enabled in the export panel) embeds the custom thumbnail into every
-/// file that was produced. A thumbnail failure never discards a successful export.
 pub fn execute_cut_job<F>(
     settings: &crate::state::ExportSettings,
     source_file: &str,
@@ -2829,7 +2619,6 @@ pub fn execute_cut_job<F>(
 where
     F: Fn(f64) + Send + Sync,
 {
-    // All commands of this export are shown together in the command history.
     let source_name = std::path::Path::new(source_file)
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -2850,7 +2639,6 @@ where
             }
         }
     }
-    // Setting: exported files get the source file's modified date.
     if crate::state::load_settings().keep_source_file_date {
         if let Ok(src_time) = std::fs::metadata(source_file).and_then(|m| m.modified()) {
             for f in &files {
@@ -2863,9 +2651,6 @@ where
     Ok(files)
 }
 
-/// Adds `thumb_path` as cover art to an exported file with stream copy (no re-encode).
-/// MP4/M4V: attached_pic stream (MJPEG). MKV: cover image attachment. Other containers
-/// (MOV, TS, WebM...) cannot carry a cover through ffmpeg and are left unchanged.
 pub fn embed_thumbnail_into(output_path: &str, thumb_path: &str) -> Result<(), String> {
     use std::path::Path;
     let out = Path::new(output_path);
@@ -2882,15 +2667,12 @@ pub fn embed_thumbnail_into(output_path: &str, thumb_path: &str) -> Result<(), S
     }
     let ffmpeg_bin = get_ffmpeg_path();
 
-    // The cover becomes the next stream after everything already in the exported file.
     let mut probe = Command::new(crate::media::probe::get_ffprobe_path());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         probe.creation_flags(0x08000000);
     }
-    // Existing cover images are dropped (the new thumbnail replaces them), so the new cover's
-    // stream number is the count of everything that is kept: video, audio, subtitles, attachments.
     let probe_out = probe
         .args([
             "-v", "error",
@@ -2936,7 +2718,6 @@ pub fn embed_thumbnail_into(output_path: &str, thumb_path: &str) -> Result<(), S
     ];
 
     if ext == "mkv" {
-        // Matroska stores cover art as an attached image file (JPEG or PNG).
         let t_ext = Path::new(thumb_path)
             .extension()
             .and_then(|e| e.to_str())
@@ -2947,7 +2728,6 @@ pub fn embed_thumbnail_into(output_path: &str, thumb_path: &str) -> Result<(), S
         } else if t_ext == "jpg" || t_ext == "jpeg" {
             (thumb_path.to_string(), "image/jpeg", "cover.jpg")
         } else {
-            // e.g. WebP: convert to JPEG first.
             let jpg = out.with_extension("thumbtmp.jpg");
             let mut conv = Command::new(&ffmpeg_bin);
             #[cfg(windows)]
@@ -2977,7 +2757,6 @@ pub fn embed_thumbnail_into(output_path: &str, thumb_path: &str) -> Result<(), S
             format!("-metadata:s:{}", n), format!("filename={}", fname),
         ]);
     } else {
-        // MP4 / M4V: add the image as an attached picture (cover art) stream.
         args.extend([
             "-i".into(), thumb_path.to_string(),
         ]);
@@ -3036,8 +2815,6 @@ pub fn embed_thumbnail_into(output_path: &str, thumb_path: &str) -> Result<(), S
     Ok(())
 }
 
-/// Audio tracks to export, in source order: the ones ticked in the export panel's Tracks area,
-/// or every audio track when nothing was changed there. Empty when audio is muted.
 fn export_audio_indices(settings: &crate::state::ExportSettings, metadata: &VideoMetadata) -> Vec<usize> {
     if settings.audio_action == "mute" || !metadata.has_audio {
         return Vec::new();
@@ -3054,8 +2831,6 @@ fn export_audio_indices(settings: &crate::state::ExportSettings, metadata: &Vide
     }
 }
 
-/// Subtitle tracks to export with the codec each needs in the output container. Tracks the
-/// container can't hold at all (image subtitles in MP4/WebM, text in TS) are left out.
 fn export_subtitle_tracks(
     settings: &crate::state::ExportSettings,
     metadata: &VideoMetadata,
@@ -3094,8 +2869,6 @@ fn export_subtitle_tracks(
     out
 }
 
-/// `-map` / codec / default-track arguments for the audio and subtitle tracks chosen in the
-/// export panel, read from ffmpeg inputs `audio_input` and `sub_input`.
 fn track_map_args(
     settings: &crate::state::ExportSettings,
     metadata: &VideoMetadata,
@@ -3148,7 +2921,6 @@ fn track_map_args(
             args.push(format!("-disposition:s:{}", n));
             args.push(disp.to_string());
         }
-        // Fonts used by ASS subtitles live in MKV attachments.
         if !subs.is_empty() && matches!(out_ext.to_ascii_lowercase().as_str(), "mkv" | "mka") {
             args.push("-map".to_string());
             args.push(format!("{}:t?", inp));
@@ -3157,7 +2929,6 @@ fn track_map_args(
     args
 }
 
-/// Returns the output directory for separate clip exports, optionally creating a `<video>_clips` subfolder.
 pub fn separate_clips_output_dir(base_out_dir: &str, source_file_name: &str, use_subfolder: bool) -> String {
     if !use_subfolder {
         return base_out_dir.to_string();
@@ -3192,8 +2963,6 @@ where
     use crate::components::export_panel::resolve_filename_pattern;
     use std::path::Path;
 
-    // The frames the player showed at In and Out are the first and last frame of the clip.
-    // Each clip, and the part that repeats in a looped one.
     let times: Vec<(f64, f64)> = segments
         .iter()
         .flat_map(|s| [(s.start, s.end), (s.start, s.loop_end.unwrap_or(s.end))])
@@ -3207,7 +2976,6 @@ where
             let length = s.end - s.start;
             (s.start, s.end) = range[0];
             if s.loop_end.is_some() {
-                // A looped clip can last longer than the video: keep its length.
                 s.end = s.start + length;
                 s.loop_end = Some(range[1].1);
             }
@@ -3244,7 +3012,6 @@ where
 
     let mut created_files = Vec::new();
 
-    // Mode chapters: no cutting, embed chapter metadata
     if settings.multi_cut_mode == "chapters" {
         progress_cb(10.0);
         let out_name = resolve_filename_pattern(
@@ -3343,12 +3110,9 @@ where
         .sum::<f64>()
         .max(0.001);
 
-    // A clip marked "Mute Audio for this cut" gets silent audio. When clips are merged, every
-    // clip's audio is then encoded the same way so the merged file has one matching audio format.
     let merge_mode = settings.multi_cut_mode == "merge" || settings.multi_cut_mode == "separate_merge";
     let reencode_all_audio = merge_mode && segments.iter().any(|s| s.audio_muted);
 
-    // Helper closure to build args for a single segment and stream progress
     let run_cut_segment = |start: f64,
                            end: f64,
                            cur_offset: f64,
@@ -3379,10 +3143,8 @@ where
         let fallback_audio_codec = if ext.eq_ignore_ascii_case("webm") { "libopus" } else { "aac" };
         let force_audio_encode = audio_kept && (seg_muted || reencode_all_audio || audio_needs_container_transcode);
         let has_audio_filter = repair_pan.is_some() || settings.normalize_audio || has_sync || force_audio_encode || has_audio_fade;
-        // MKV/WebM/TS players often ignore the stream-copy rotation note: turn the pixels instead.
         let rotate_needs_reencode = has_rotate && matches!(ext.to_ascii_lowercase().as_str(), "mkv" | "webm" | "ts");
 
-        // Flip, crop and color change the pixels: never a stream copy (they go to the re-encode below).
         if settings.mode == "fast" && !has_flip && !has_crop && !has_color_grade && !rotate_needs_reencode {
             let mut args = vec!["-y".to_string(), "-hide_banner".to_string()];
             if has_rotate {
@@ -3390,10 +3152,7 @@ where
                 args.push(get_display_rotation_ccw(settings.rotate_deg, metadata.rotation));
             }
             args.extend(copy_input_fixes(source_file));
-            // The copy starts at the keyframe at or before `start` and ends without a gap.
             let (copy_seek, copy_duration, copy_start) = fast_copy_range(source_file, start, end, metadata);
-            // Chapters measured from where the copy really starts (FFmpeg would shift them by the
-            // seek point, which lies a little after or before that keyframe).
             let chapter_file = write_clip_chapters(&metadata.chapters, copy_start, copy_duration);
             if copy_seek > 0.0 {
                 args.extend(["-ss".to_string(), format!("{:.3}", copy_seek)]);
@@ -3403,7 +3162,6 @@ where
                 source_file.to_string(),
             ]);
             if let Some(cf) = chapter_file.as_ref() {
-                // Input 1 (before -t, which belongs to the output).
                 args.extend(vec![
                     "-f".to_string(),
                     "ffmetadata".to_string(),
@@ -3485,9 +3243,6 @@ where
 
             args.extend(lossless_video_bsf(metadata, ext, source_file));
 
-            // Tracks from the export panel (all audio and subtitles unless changed there).
-            // Capital V: video tracks only, never cover images (they'd become an extra video
-            // track in MKV and break WebM/TS exports).
             args.push("-map".to_string());
             args.push("0:V?".to_string());
             args.extend(track_map_args(&settings, metadata, ext, Some(0), Some(0)));
@@ -3521,29 +3276,21 @@ where
             return result;
         }
 
-        // Smart on a codec it can't handle (e.g. DivX in AVI, VC-1) exports as Full re-encode.
         let smart_unsupported = settings.mode == "smart" && !smart_export_supported(metadata);
         if settings.mode == "accurate" || has_flip || has_crop || has_color_grade || rotate_needs_reencode || smart_unsupported {
-            // `start` is the time of a frame. A little room, or rounding can lose that frame.
             let start = if start > 0.0001 { start - 0.0001 } else { start };
             let raw_anchor = get_smart_decode_anchor(source_file, start, metadata);
-            // TS/VOB/MPG do not seek to a keyframe: start a little earlier there.
             let timestamp_seek = crate::media::server::seek_pre_roll(source_file, 1.0) > 0.0;
             let room = if timestamp_seek { 1.0 } else { 0.05 };
             let anchor = ((raw_anchor - room) * 1000.0).floor() / 1000.0;
             let anchor = if anchor < 1.0 { 0.0 } else { anchor };
             let fine_offset = (start - anchor).max(0.0);
 
-            // Re-encode: the user's rotation is baked in by the transpose filter below, and ffmpeg's
-            // autorotate already applies the source's own rotation. Adding -display_rotation here as
-            // well rotated the picture twice (270 came out as 180, upside down).
             let src_pix_fmt = metadata
                 .streams
                 .iter()
                 .find(|st| st.codec_type == "video")
                 .and_then(|st| st.pix_fmt.as_deref());
-            // WebM holds only VP8, VP9 and AV1. Smart keeps the source's container, so the encoder
-            // has to fit it.
             let wanted = settings.video_encoder.to_lowercase();
             let video_encoder = if smart_unsupported
                 && ext.eq_ignore_ascii_case("webm")
@@ -3569,8 +3316,6 @@ where
             ]);
             let sound_tracks = metadata.streams.iter().filter(|st| st.codec_type == "audio").count();
             if timestamp_seek && export_audio_indices(&settings, metadata).len() < sound_tracks {
-                // TS/VOB/MPG: ffmpeg counts time from the first stream it uses. Read the unused sound
-                // too (and throw it away), or a muted export starts at another frame.
                 args.extend(
                     ["-map", "0:a", "-c", "copy", "-t", &format!("{:.3}", fine_offset + seg_duration), "-f", "null", "-"]
                         .map(String::from),
@@ -3580,7 +3325,6 @@ where
                 "-ss".to_string(),
                 format!("{:.6}", fine_offset),
                 "-t".to_string(),
-                // ffmpeg counts from the first frame it keeps, so the frame at the end stays out.
                 format!("{:.6}", (seg_duration - 0.0005).max(0.0005)),
                 "-c:v".to_string(),
                 effective_encoder.clone(),
@@ -3592,7 +3336,6 @@ where
                 args.push("-pix_fmt".to_string());
                 args.push(pf.to_string());
             }
-            // HDR10: keep the brightness information (x265 only).
             if effective_encoder == "libx265" {
                 if let Some(hdr) = hdr10_x265_params(source_file) {
                     args.push("-x265-params".to_string());
@@ -3634,14 +3377,10 @@ where
 
             let mut vf_filters: Vec<String> = Vec::new();
             let mut temp_lut_cleanup: Option<PathBuf> = None;
-            // The sound starts well before the picture (some TV recordings): ffmpeg counts the length
-            // from the first frame, so stop the picture at the end of the clip.
             if start < 10.0 && shown_frame_time(source_file, start).is_some_and(|first| first > start + 0.001) {
                 vf_filters.push(format!("settb=AVTB,trim=end={:.6}", fine_offset + seg_duration - 0.0005));
             }
             vf_filters.extend(frame_filters(&settings, metadata));
-            // 4:2:0 encoders fail on odd width/height (e.g. 1365x768 screen captures); pad by 1px
-            // only when the source has odd dimensions and crop hasn't already enforced even sizing.
             if !has_crop
                 && ((metadata.width > 0 && metadata.width % 2 != 0)
                     || (metadata.height > 0 && metadata.height % 2 != 0))
@@ -3650,8 +3389,6 @@ where
             }
             let colors = crate::media::video_colors::video_colors(source_file);
             if has_color_grade {
-                // Convert straight to the encoder's output pixel format (e.g. yuv420p for h264_nvenc)
-                // instead of converting gbrp16le -> yuv420p10le -> yuv420p in two passes.
                 let grade_pix_fmt = target_pix_fmt.or(src_pix_fmt);
                 let (color_vf, lut_file) = crate::media::color_science::build_ffmpeg_color_filters(
                     &settings.color_grade,
@@ -3662,10 +3399,8 @@ where
                 vf_filters.extend(colors.matrix_tag_filter());
                 temp_lut_cleanup = lut_file;
             } else if colors.rgb {
-                // RGB video (some screen recordings): ffmpeg would convert it with SD colors.
                 vf_filters.push(format!("scale=iw:ih{}", colors.scale_options(colors.matrix)));
             }
-            // The size may have changed: say which colors the video uses, or players guess wrong.
             if !vf_filters.is_empty() || metadata.rotation.rem_euclid(180) == 90 {
                 vf_filters.extend(colors.tag_filter());
             }
@@ -3674,7 +3409,6 @@ where
                 args.push(vf_filters.join(","));
             }
 
-            // Tracks from the export panel (all audio and subtitles unless changed there).
             args.push("-map".to_string());
             args.push("0:V:0".to_string());
             args.extend(track_map_args(&settings, metadata, ext, Some(0), Some(0)));
@@ -3756,7 +3490,6 @@ where
 
         let codec_lc = metadata.video_codec.to_lowercase();
         let is_hevc = codec_lc.contains("hevc") || codec_lc.contains("h265");
-        // MPEG-1/2/4 Part 2 parts are joined through MKV (MP4 is not a safe home for them).
         let use_mp4_temp = !codec_lc.contains("vp8")
             && !codec_lc.contains("vp9")
             && !codec_lc.contains("theora")
@@ -3811,8 +3544,6 @@ where
                 }
             }
 
-            // Interlaced MPEG-2/MPEG-4 sources (DVD, TV): encode the edges interlaced with the same
-            // field order, so they match the copied middle.
             if is_qscale_encoder(&smart_encoder) && smart_encoder != "mpeg1video" {
                 match plan.stream_info.field_order.as_str() {
                     "tt" | "tb" => {
@@ -3834,7 +3565,6 @@ where
                 } else {
                     "repeat-headers=1:info=0:log-level=error".to_string()
                 };
-                // HDR10: the re-encoded edges carry the same brightness information as the rest.
                 if let Some(hdr) = hdr10_x265_params(source_file) {
                     x265_params.push(':');
                     x265_params.push_str(&hdr);
@@ -3884,7 +3614,6 @@ where
         let mut run_smart_pipeline = || -> Result<(), String> {
             let mut part_offset = cur_offset;
 
-            // 1. Head Edge (or Single-GOP Recode if mid is None)
             if let Some(head) = &plan.head {
                 let trim_filter = if let Some(end_pts) = head.end_pts {
                     format!(
@@ -3903,8 +3632,6 @@ where
                     "-hide_banner".to_string(),
                 ];
                 if metadata.rotation != 0 {
-                    // Keep coded pixel orientation matching the stream-copied middle segment;
-                    // the source display matrix is re-applied in the final mux.
                     head_args.push("-noautorotate".to_string());
                 }
                 head_args.extend(input_seek(head.seek_arg));
@@ -3939,15 +3666,8 @@ where
                 part_offset += head.duration;
             }
 
-            // 2. Middle Body (Stream copy interior GOPs with exact integer packet bounds)
             if let Some(mid) = &plan.mid {
                 if is_hevc && use_mp4_temp {
-                    // Unlike H.264, FFmpeg's concat demuxer does NOT auto-insert `hevc_mp4toannexb`
-                    // on `.mp4` inputs. If the source HEVC MP4 (`hvc1`) stores VPS/SPS/PPS only
-                    // out-of-band in `hvcC`, concat drops `Mid`'s `hvcC` and decodes `Mid` with
-                    // `Head`'s SPS/PPS. Extracting `Mid` through `hevc_mp4toannexb` into MPEG-TS
-                    // and remuxing to `hev1` MP4 injects the source VPS/SPS/PPS inline into
-                    // `Mid`'s keyframe packets while preserving exact normalized timestamps.
                     let mut mid_ts_args = vec![
                         "-y".to_string(),
                         "-hide_banner".to_string(),
@@ -4012,7 +3732,6 @@ where
                         "-y".to_string(),
                         "-hide_banner".to_string(),
                     ];
-                    // VOB/MPG leave some frames without a timestamp; the copied middle lost them.
                     mid_args.extend(copy_input_fixes(source_file));
                     mid_args.extend(input_seek(mid.seek_arg));
                     mid_args.extend([
@@ -4053,7 +3772,6 @@ where
                 part_offset += mid.duration;
             }
 
-            // 3. Tail Edge
             if let Some(tail) = &plan.tail {
                 let trim_filter = format!(
                     "trim=start_pts={}:end={:.6},setpts=PTS-STARTPTS",
@@ -4064,8 +3782,6 @@ where
                     "-hide_banner".to_string(),
                 ];
                 if metadata.rotation != 0 {
-                    // Keep coded pixel orientation matching the stream-copied middle segment;
-                    // the source display matrix is re-applied in the final mux.
                     tail_args.push("-noautorotate".to_string());
                 }
                 tail_args.extend(input_seek(tail.seek_arg));
@@ -4098,7 +3814,6 @@ where
                 return Err("Smart Export produced no video segments".to_string());
             }
 
-            // 4. Concatenate video parts (skip concat if only 1 video part)
             let joined_video = if video_parts.len() == 1 {
                 video_parts[0].clone()
             } else {
@@ -4145,12 +3860,8 @@ where
                 temp_joined.clone()
             };
 
-            // 5. Audio handling & Final Mux
             if !export_audio_indices(&settings, metadata).is_empty() {
-                // Start audio exactly where the video starts. `video_lead_in` is non-zero only
-                // when the cut begins before the first video frame (see plan_smart_export).
                 let audio_start = start + plan.video_lead_in;
-                // Sound comes in pieces of 20 to 40 ms: a one-frame clip needs at least one of them.
                 let audio_duration = (seg_duration - plan.video_lead_in).max(0.045);
                 let audio_anchor = ((audio_start - 0.5).max(0.0) * 1000.0).floor() / 1000.0;
                 let audio_fine_offset = (audio_start - audio_anchor).max(0.0);
@@ -4228,12 +3939,8 @@ where
                     &progress_cb,
                 )?;
 
-                // 6. Mux Joined Video + Audio into target_path
                 let smart_subs = !export_subtitle_tracks(&settings, metadata, &target_ext_lc).is_empty();
                 let mut mux_args = vec!["-y".to_string(), "-hide_banner".to_string()];
-                // Rotation note: an input option, so it goes before the video it belongs to.
-                // Re-apply the source's own display matrix when metadata.rotation != 0 too,
-                // since concat / temp remuxes drop stream display-matrix side data.
                 if has_rotate || metadata.rotation != 0 {
                     mux_args.push("-display_rotation".to_string());
                     mux_args.push(get_display_rotation_ccw(settings.rotate_deg, metadata.rotation));
@@ -4243,8 +3950,6 @@ where
                     joined_video.to_string_lossy().to_string(),
                     "-i".to_string(),
                     temp_audio.to_string_lossy().to_string(),
-                    // The source (same range) as input 2: subtitles, and the original's metadata
-                    // and chapters (the joined parts have neither).
                     "-ss".to_string(),
                     format!("{:.6}", start),
                     "-t".to_string(),
@@ -4266,7 +3971,6 @@ where
                     "-c:a".to_string(),
                     "copy".to_string(),
                 ]);
-                // temp_audio holds only the chosen tracks, in order: mark the default one.
                 let chosen_audio = export_audio_indices(&settings, metadata);
                 let default_audio = settings.default_audio_track_index.or_else(|| {
                     metadata
@@ -4309,12 +4013,8 @@ where
                     &progress_cb,
                 )?;
             } else {
-                // Video-only mux into target_path
                 let smart_subs = !export_subtitle_tracks(&settings, metadata, &target_ext_lc).is_empty();
                 let mut mux_args = vec!["-y".to_string(), "-hide_banner".to_string()];
-                // Rotation note: an input option, so it goes before the video it belongs to.
-                // Re-apply the source's own display matrix when metadata.rotation != 0 too,
-                // since concat / temp remuxes drop stream display-matrix side data.
                 if has_rotate || metadata.rotation != 0 {
                     mux_args.push("-display_rotation".to_string());
                     mux_args.push(get_display_rotation_ccw(settings.rotate_deg, metadata.rotation));
@@ -4322,8 +4022,6 @@ where
                 mux_args.extend(vec![
                     "-i".to_string(),
                     joined_video.to_string_lossy().to_string(),
-                    // The source (same range) as input 1: subtitles, and the original's metadata
-                    // and chapters (the joined parts have neither).
                     "-ss".to_string(),
                     format!("{:.6}", start),
                     "-t".to_string(),
@@ -4373,7 +4071,6 @@ where
 
         let result = run_smart_pipeline();
 
-        // Always clean up intermediate temporary files
         for f in &cleanup_files {
             let _ = std::fs::remove_file(f);
         }
@@ -4388,8 +4085,6 @@ where
     let temp_dir = std::env::temp_dir();
     let mut base_offset: f64 = 0.0;
 
-    // Cuts one clip to `target`. A looped clip is cut once ([start, loop_end)) and then repeated
-    // until its end.
     let loop_fps = if metadata.fps > 0.0 { metadata.fps } else { 30.0 };
     let cut_clip = |seg: &crate::state::Segment, offset: f64, target: &str| -> Result<(), String> {
         match clip_loop(seg, loop_fps) {
@@ -4626,8 +4321,6 @@ mod tests {
         assert!(are_smart_boundaries_safe(&test_video_str, 2.0, 6.0, &meta));
     }
 
-    /// MKV files used to lose everything up to the second keyframe when a Smart cut started at
-    /// the beginning of the video.
     #[test]
     fn test_smart_keeps_the_start_of_mkv() {
         let source = std::env::temp_dir().join(format!("hybridcut_mkv_start_{}.mkv", std::process::id()));
@@ -4637,7 +4330,7 @@ mod tests {
             .arg(&source)
             .status();
         if !made.map(|s| s.success()).unwrap_or(false) {
-            return; // ffmpeg is not available
+            return;
         }
         let fps = 30000.0 / 1001.0;
         let mut meta = VideoMetadata::default();
@@ -4697,10 +4390,8 @@ mod tests {
         let out_file = &created[0];
         assert!(std::path::Path::new(out_file).exists());
 
-        // Probe packets of out_file with ffprobe to verify pts alignment
         let ffprobe_bin = crate::media::probe::get_ffprobe_path();
 
-        // 1. Check video start pts
         let v_out = Command::new(&ffprobe_bin)
             .args([
                 "-v", "error",
@@ -4716,7 +4407,6 @@ mod tests {
         let first_v_pts: f64 = v_pts_str.lines().next().and_then(|l| l.trim().parse().ok()).unwrap_or(-999.0);
         assert!((first_v_pts - 0.0).abs() < 0.05, "First video packet PTS should be 0.000s, got {}", first_v_pts);
 
-        // 2. Check audio start pts
         let a_out = Command::new(&ffprobe_bin)
             .args([
                 "-v", "error",
@@ -4758,7 +4448,6 @@ mod tests {
         settings.output_filename_pattern = "test_single_gop_{index}".to_string();
         settings.output_container = "mp4".to_string();
 
-        // 1.2 to 1.8 is strictly inside GOP 0 (which is 0.0 to 2.0). There are no interior keyframes.
         let segments = vec![Segment::new("seg-short", "Short Clip", 1.2, 1.8, "#14b8a6")];
 
         let created = execute_cut_job(&settings, &test_video_str, &segments, &meta, |_| {})
@@ -4770,7 +4459,6 @@ mod tests {
 
         let ffprobe_bin = crate::media::probe::get_ffprobe_path();
 
-        // 1. Check video start pts
         let v_out = Command::new(&ffprobe_bin)
             .args([
                 "-v", "error",
@@ -4786,7 +4474,6 @@ mod tests {
         let first_v_pts: f64 = v_pts_str.lines().next().and_then(|l| l.trim().parse().ok()).unwrap_or(-999.0);
         assert!((first_v_pts - 0.0).abs() < 0.05, "First video packet PTS should be 0.000s, got {}", first_v_pts);
 
-        // 2. Check audio start pts
         let a_out = Command::new(&ffprobe_bin)
             .args([
                 "-v", "error",
@@ -4843,7 +4530,6 @@ mod tests {
         settings.output_filename_pattern = "test_hevc_smart_out_{index}".to_string();
         settings.output_container = "mp4".to_string();
 
-        // 2.1s to 7.0s at 30fps = exactly 147 frames spanning Open-GOP CRA keyframes at 4.0s and 6.0s
         let segments = vec![Segment::new("seg-hevc", "HEVC Clip", 2.1, 7.0, "#14b8a6")];
         let created = execute_cut_job(&settings, &hevc_src_str, &segments, &meta, |_| {})
             .expect("HEVC Open-GOP smart export failed");
@@ -4875,7 +4561,6 @@ mod tests {
         let g50_src = temp_dir.join("hybridcut_unit_test_g50.mp4");
         let ffmpeg_bin = get_ffmpeg_path();
 
-        // Keyframes every 50 frames at 30fps -> 0.0s, 1.666667s, 3.333333s, 5.000000s
         let status = Command::new(&ffmpeg_bin)
             .args([
                 "-y",
@@ -4909,7 +4594,6 @@ mod tests {
         settings.output_filename_pattern = "test_g50_smart_out_{index}".to_string();
         settings.output_container = "mp4".to_string();
 
-        // Cut from 2.000000s (frame 60, anchored at 1.666667s) to 5.500000s (frame 165) = 105 frames
         let segments = vec![Segment::new("seg-g50", "G50 Clip", 2.0, 5.5, "#14b8a6")];
         let created = execute_cut_job(&settings, &g50_src_str, &segments, &meta, |_| {})
             .expect("G50 smart export failed");
@@ -4953,7 +4637,6 @@ mod tests {
 
     #[test]
     fn test_parse_cropdetect_output_negligible_border_rejected() {
-        // 8px rounding noise (1072 vs 1080) should be rejected
         let sample_output = r#"
 [Parsed_cropdetect_0 @ 000001f3c3a9d080] crop=1920:1072:0:4
 "#;
@@ -4963,7 +4646,6 @@ mod tests {
 
     #[test]
     fn test_parse_cropdetect_output_dark_frame_rejected() {
-        // Tiny 112x80 sliver in 1080p frame from black scene should be rejected
         let sample_output = r#"
 [Parsed_cropdetect_0 @ 000001f3c3a9d080] crop=112:80:904:500
 "#;
@@ -4986,8 +4668,6 @@ mod tests {
         let mkv_src = temp_dir.join("hybridcut_unit_test_delayed_v.mkv");
         let ffmpeg_bin = get_ffmpeg_path();
 
-        // Reproduce an MKV where audio starts at 0.000s, video starts at 0.085s, and H.264 uses
-        // 2 B-frames (so Matroska omits DTS on the first 2 video packets).
         let status = Command::new(&ffmpeg_bin)
             .args([
                 "-y",
@@ -5043,8 +4723,6 @@ mod tests {
             .expect("Smart export on MKV with delayed video start failed");
         let out_file = &created[0];
 
-        // Verify the first GOP (50 frames = 2.0s) was not dropped by the mid-segment noise BSF:
-        // [0.085s .. 4.500s] at 25fps = ~110 frames. If GOP 0 were dropped, only ~60 frames would survive.
         let decode_out = Command::new(&ffmpeg_bin)
             .args(["-v", "error", "-i", out_file, "-map", "0:v:0", "-f", "framecrc", "-"])
             .output()
@@ -5091,7 +4769,6 @@ Could not write header for output file #0: Invalid argument"#;
 
     #[test]
     fn test_encoder_preset_args_are_encoder_specific() {
-        // Regression: libsvtav1 rejects x264-style names like "fast".
         assert_eq!(encoder_preset_args("libsvtav1", "fast"), vec!["-preset", "8"]);
         assert_eq!(encoder_preset_args("libx264", "fast"), vec!["-preset", "fast"]);
         assert_eq!(encoder_preset_args("libx265", "medium"), vec!["-preset", "medium"]);
@@ -5119,8 +4796,6 @@ Could not write header for output file #0: Invalid argument"#;
         let ffmpeg_bin = get_ffmpeg_path();
         let ffprobe_bin = crate::media::probe::get_ffprobe_path();
 
-        // Create a landscape-coded (320x180) MOV with a -90 deg (270 CCW) display matrix,
-        // matching portrait iPhone recordings, with 1-second GOPs at 30fps (6 seconds total).
         let status = Command::new(&ffmpeg_bin)
             .args([
                 "-y",
@@ -5169,7 +4844,6 @@ Could not write header for output file #0: Invalid argument"#;
             ..Default::default()
         };
 
-        // Cut mid-GOP on both ends (1.5s .. 4.5s) so Head, Mid, and Tail are all generated.
         let plan = plan_smart_export(&mov_src_str, 1.5, 4.5, &meta);
         assert!(plan.head.is_some(), "Expected Smart Head edge recode");
         assert!(plan.mid.is_some(), "Expected Smart Mid stream copy");
@@ -5188,7 +4862,6 @@ Could not write header for output file #0: Invalid argument"#;
             .expect("Smart export on rotated MOV failed");
         let out_file = &created[0];
 
-        // 1. Output metadata must preserve the -90 deg display matrix.
         let out_meta = crate::media::probe::probe_video(out_file)
             .expect("Failed to probe Smart export output");
         assert_eq!(
@@ -5196,8 +4869,6 @@ Could not write header for output file #0: Invalid argument"#;
             "Smart export must preserve source -90 deg display matrix"
         );
 
-        // 2. Every single decoded frame (head, mid, tail) must share the same coded 320x180 size
-        // (i.e. head/tail were NOT autorotated to 180x320).
         let frame_out = Command::new(&ffprobe_bin)
             .args([
                 "-v", "error",
@@ -5244,11 +4915,8 @@ Could not write header for output file #0: Invalid argument"#;
         assert_eq!(parse_audio_bitrate_kbps("1.5m"), 1500.0);
         assert_eq!(parse_audio_bitrate_kbps(""), 192.0);
 
-        // 10 MB over 30s with 128 kbps audio -> (10 * 8000 * 0.94 / 30) - 128 = 2378.67 -> 2379 kbps
         assert_eq!(compute_target_video_bitrate_kbps(10.0, 30.0, 128.0), 2379);
-        // Tiny target size clamps safely to 100 kbps floor (never 0 or negative)
         assert_eq!(compute_target_video_bitrate_kbps(1.0, 600.0, 192.0), 100);
-        // Muted audio gives full budget to video
         assert_eq!(compute_target_video_bitrate_kbps(25.0, 60.0, 0.0), 3133);
     }
 
@@ -5264,7 +4932,6 @@ Could not write header for output file #0: Invalid argument"#;
             audio_edge_fade_filter(500, 10.0).as_deref(),
             Some("afade=t=in:st=0:d=0.500,afade=t=out:st=9.500:d=0.500")
         );
-        // Short 1.0s clip with 1000ms requested: clamped to 0.450s so fades never overlap
         assert_eq!(
             audio_edge_fade_filter(1000, 1.0).as_deref(),
             Some("afade=t=in:st=0:d=0.450,afade=t=out:st=0.550:d=0.450")
@@ -5273,7 +4940,6 @@ Could not write header for output file #0: Invalid argument"#;
 
     #[test]
     fn test_video_and_audio_compatibility_guards() {
-        // 1. Pixel format normalization
         assert_eq!(safe_reencode_pix_fmt("h264_nvenc", Some("yuv420p10le")), Some("yuv420p"));
         assert_eq!(safe_reencode_pix_fmt("h264_qsv", Some("yuv422p10le")), Some("yuv420p"));
         assert_eq!(safe_reencode_pix_fmt("libx264", Some("yuv420p10le")), Some("yuv420p"));
@@ -5284,7 +4950,6 @@ Could not write header for output file #0: Invalid argument"#;
         assert_eq!(safe_reencode_pix_fmt("libx265", Some("yuv420p10le")), None);
         assert_eq!(safe_reencode_pix_fmt("libx265", Some("gbrp")), Some("yuv420p"));
 
-        // 2. Hardware encoder resolution guard
         assert_eq!(resolve_safe_reencode_encoder("h264_nvenc", 3840, 2160), "h264_nvenc");
         assert_eq!(resolve_safe_reencode_encoder("h264_nvenc", 5120, 2880), "libx264");
         assert_eq!(resolve_safe_reencode_encoder("h264_nvenc", 120, 120), "libx264");
@@ -5292,7 +4957,6 @@ Could not write header for output file #0: Invalid argument"#;
         assert_eq!(resolve_safe_reencode_encoder("hevc_nvenc", 9000, 4320), "libx265");
         assert_eq!(resolve_safe_reencode_encoder("av1_nvenc", 100, 100), "libsvtav1");
 
-        // 3. Smart Mode HW fallback on 10-bit H.264 / 4:2:2 HEVC / >4K H.264
         let mut settings = ExportSettings::default();
         settings.video_encoder = "h264_nvenc".to_string();
         let mut meta_h264_10 = VideoMetadata {
@@ -5330,7 +4994,6 @@ Could not write header for output file #0: Invalid argument"#;
         settings.video_encoder = "hevc_nvenc".to_string();
         assert_eq!(get_smart_encoder_and_crf(&settings, &meta_hevc_422).0, "libx265");
 
-        // 4. Audio container compatibility
         let meta_pcm = VideoMetadata {
             has_audio: true,
             audio_codec: "pcm_s16le".to_string(),
@@ -5366,7 +5029,6 @@ Could not write header for output file #0: Invalid argument"#;
     fn test_multi_cut_naming_and_subfolder() {
         use crate::components::export_panel::{resolve_clip_output_name, DEFAULT_OUTPUT_NAME};
 
-        // Use clip names with default pattern: exactly the name in the cut list.
         assert_eq!(
             resolve_clip_output_name(DEFAULT_OUTPUT_NAME, "Holiday.mp4", 0, 3, Some((10.0, 20.0)), Some("Intro"), true),
             "Intro"
@@ -5380,25 +5042,21 @@ Could not write header for output file #0: Invalid argument"#;
             "Intro"
         );
 
-        // Custom filename prefix + clip names
         assert_eq!(
             resolve_clip_output_name("Highlights", "Holiday.mp4", 0, 2, Some((10.0, 20.0)), Some("Boss Fight"), true),
             "Highlights - Boss Fight"
         );
 
-        // Disabled flag preserves default timestamp naming
         assert_eq!(
             resolve_clip_output_name(DEFAULT_OUTPUT_NAME, "Holiday.mp4", 0, 2, Some((10.0, 20.0)), Some("Intro"), false),
             "Holiday 00-00-10 - 00-00-20"
         );
 
-        // Empty clip name falls back gracefully
         assert_eq!(
             resolve_clip_output_name(DEFAULT_OUTPUT_NAME, "Holiday.mp4", 0, 2, Some((10.0, 20.0)), Some("   "), true),
             "Holiday 00-00-10 - 00-00-20"
         );
 
-        // Subfolder resolution
         assert_eq!(
             separate_clips_output_dir("C:\\Exports", "Holiday.mp4", false),
             "C:\\Exports"

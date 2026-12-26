@@ -445,7 +445,6 @@ mod tests {
 
     #[test]
     fn test_camelcase_json_compatibility() {
-        // Queue JSON export sample with camelCase fields
         let camel_json = r##"{
             "hybridCutQueueVersion": 1,
             "exportedAt": "2026-10-11T20:00:00.000Z",
@@ -496,7 +495,7 @@ mod tests {
         assert_eq!(job.segments.len(), 1);
         assert_eq!(job.segments[0].start, 5.0);
         assert_eq!(job.segments[0].end, 15.0);
-        assert_eq!(job.status, "queued"); // Reset to queued on import
+        assert_eq!(job.status, "queued");
         assert_eq!(job.concat, true);
         assert_eq!(job.fps, 60.0);
         assert_eq!(job.speed, "2x");

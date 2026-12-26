@@ -123,7 +123,6 @@ pub fn MissingMediaModal(
 pub fn CloseConfirmModal(
     on_confirm: EventHandler<()>,
     on_cancel: EventHandler<()>,
-    /// Closing only the open video (File > Close Video), not HybridCut.
     #[props(default)]
     closing_video: bool,
 ) -> Element {

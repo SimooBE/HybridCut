@@ -74,7 +74,6 @@ pub fn parse_timecode(input: &str, fps: f64) -> f64 {
     let parts: Vec<&str> = trimmed.split(':').collect();
     match parts.len() {
         4 => {
-            // HH:MM:SS:FF or HH:MM:SS:mmm
             let h = parts[0].parse::<f64>().unwrap_or(0.0);
             let m = parts[1].parse::<f64>().unwrap_or(0.0);
             let s = parts[2].parse::<f64>().unwrap_or(0.0);
@@ -88,14 +87,12 @@ pub fn parse_timecode(input: &str, fps: f64) -> f64 {
             h * 3600.0 + m * 60.0 + s + frac
         }
         3 => {
-            // HH:MM:SS or HH:MM:SS.mmm
             let h = parts[0].parse::<f64>().unwrap_or(0.0);
             let m = parts[1].parse::<f64>().unwrap_or(0.0);
             let s = parts[2].parse::<f64>().unwrap_or(0.0);
             h * 3600.0 + m * 60.0 + s
         }
         2 => {
-            // MM:SS or MM:SS.mmm
             let m = parts[0].parse::<f64>().unwrap_or(0.0);
             let s = parts[1].parse::<f64>().unwrap_or(0.0);
             m * 60.0 + s

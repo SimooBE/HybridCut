@@ -64,7 +64,6 @@ pub fn Timeline(
     on_jump_out: Option<EventHandler<()>>,
     #[props(default)]
     on_playback_change: Option<EventHandler<bool>>,
-    /// Content for the center of the header row (the IN/OUT clip editor).
     #[props(default)]
     header_center: Option<Element>,
 ) -> Element {
@@ -80,7 +79,7 @@ pub fn Timeline(
     let clip_positions = compute_timeline_clip_positions(&segments, is_reordered);
 
     let mut zoom = use_signal(|| 1.0f64);
-    let mut timeline_view = use_signal(|| "timeline".to_string()); // "timeline", "thumbnails", "waveform"
+    let mut timeline_view = use_signal(|| "timeline".to_string());
     let last_js_time = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(-1.0f64)));
 
     let cur_zoom = *zoom.read();
@@ -88,7 +87,6 @@ pub fn Timeline(
     let timeline_width = if *timeline_view.read() == "waveform" { cur_zoom.max(1.35) } else { cur_zoom };
     let zoom_pct = timeline_width * 100.0;
 
-    // Synchronize programmatic Rust current_time changes to JS playhead without VDOM re-renders
     {
         let last_js_time = last_js_time.clone();
         use_effect(move || {
@@ -103,7 +101,6 @@ pub fn Timeline(
         });
     }
 
-    // Synchronize current duration and fps to JS timeline controller whenever they change
     use_effect(use_reactive((&effective_duration, &effective_fps), move |(d, f)| {
         let sync_js = format!(
             "if (window.__hybridcutTimeline) {{ window.__hybridcutTimeline.duration = {:.4}; window.__hybridcutTimeline.fps = {:.4}; }} const t = document.getElementById('timeline-track-container'); if (t) {{ t.dataset.duration = '{:.4}'; t.dataset.fps = '{:.4}'; }}",
@@ -112,14 +109,12 @@ pub fn Timeline(
         let _ = dioxus::document::eval(&sync_js);
     }));
 
-    // Synchronize zoom level to JS controller whenever changed externally
     use_effect(use_reactive((&cur_zoom,), move |(z,)| {
         let t = *current_time.peek();
         let zoom_js = format!("if (window.__hybridcutTimeline) {{ window.__hybridcutTimeline.setZoom({:.2}, {:.4}); }}", z, t);
         let _ = dioxus::document::eval(&zoom_js);
     }));
 
-    // Synchronize active segment ID to JS timeline controller
     use_effect(use_reactive((&active_segment_id,), move |(act_id,)| {
         let id_val = act_id.as_deref().unwrap_or("");
         let sync_js = format!(
@@ -129,7 +124,6 @@ pub fn Timeline(
         let _ = dioxus::document::eval(&sync_js);
     }));
 
-    // Bidirectional Dioxus <-> WebView2 JS bridge for 60FPS timeline interaction
     use_hook(|| {
         let on_seek = on_seek.clone();
         let on_time_update = on_time_update.clone();
@@ -412,8 +406,6 @@ pub fn Timeline(
                     }
                 }
 
-                // Center: IN/OUT clip editor (passed in from app.rs). The playhead time/frame display
-                // moved to the player's transport bar (PlayheadHud) to give the video more height.
                 div { class: "flex items-center justify-center flex-1 mx-2 min-w-0",
                     if let Some(center) = header_center {
                         {center}
@@ -421,7 +413,6 @@ pub fn Timeline(
                 }
 
                 div { class: "flex items-center gap-1.5 shrink-0 min-w-[130px] justify-end",
-                    // Zoom selector (same style as the player's speed selector)
                     {
                         let selected_zoom = (cur_zoom.round() as i32).clamp(1, 20);
                         rsx! {
@@ -470,7 +461,6 @@ pub fn Timeline(
                             stroke: "currentColor",
                             stroke_width: "16",
                             stroke_linejoin: "round",
-                            // Thumbnails: grid of video frames
                             rect { x: "50", y: "62", width: "60", height: "42", rx: "12" }
                             rect { x: "146", y: "62", width: "60", height: "42", rx: "12" }
                             rect { x: "50", y: "152", width: "60", height: "42", rx: "12" }
@@ -518,7 +508,6 @@ pub fn Timeline(
                     class: "{track_height_class}",
                     style: "width: {zoom_pct:.1}%; min-width: min(100%, 1200px);",
 
-                    // Media Views: Waveform or Filmstrip (replaces normal clip segments view)
                     if *timeline_view.read() == "waveform" {
                         AudioWaveform {
                             waveform_url: waveform_url.clone(),
@@ -542,7 +531,6 @@ pub fn Timeline(
                         }
                     }
 
-                    // Render Cut Segments only in the normal timeline view
                     if *timeline_view.read() == "timeline" {
                         for (idx, seg) in segments.iter().enumerate() {
                             {
@@ -580,9 +568,6 @@ pub fn Timeline(
                                 let seg_title = format!("{} ({})", clip_name, format_timecode(pos.duration, false));
 
                                 let min_width = if is_reordered || next_pos.is_some() { "0px" } else { "2px" };
-                                // Crisp, stroke-free flat fill: left and right edges sit on the exact
-                                // In/Out pixel. Dark mode uses the bright palette; light mode uses the
-                                // darker shades via `.hc-timeline-seg` CSS variables in style.css.
                                 let segment_style = format!(
                                     "left: {:.3}%; width: {:.3}%; min-width: {}; --seg-color: {};",
                                     start_pct, width_pct, min_width, seg_color

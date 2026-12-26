@@ -7,7 +7,6 @@ const VIDEO_EXTS: [&str; 16] = [
     "mp4", "mkv", "mov", "m4v", "avi", "ts", "m2ts", "mts", "webm", "wmv", "flv", "mpg", "mpeg", "vob", "3gp", "mxf",
 ];
 
-/// A file's details, read with ffprobe (the same details opening a video reads).
 pub fn probe_metadata(path: &str) -> Result<VideoMetadata, String> {
     let probe = crate::media::probe::probe_video(path)?;
     let ext = std::path::Path::new(path)
@@ -97,7 +96,6 @@ pub fn probe_metadata(path: &str) -> Result<VideoMetadata, String> {
     })
 }
 
-/// Seconds from "90", "2.5", "2,5" or "00:01:30". Empty is 0, None when it isn't a time.
 fn parse_secs(text: &str) -> Option<f64> {
     let t = text.trim().replace(',', ".");
     if t.is_empty() {
@@ -122,26 +120,22 @@ fn x_icon() -> Element {
     }
 }
 
-/// One file ready for the export queue.
 pub type BatchItem = (VideoMetadata, ExportSettings, Vec<Segment>);
 
-/// The changes ticked in the batch window.
 #[derive(Clone, PartialEq)]
 struct BatchChanges {
-    trim: Option<(f64, f64, bool)>, // seconds off the start, off the end, frame-exact
-    rotate_deg: i32,                // 0, 90, 180, 270 (clockwise)
-    flip: String,                   // "none", "horizontal", "vertical"
+    trim: Option<(f64, f64, bool)>,
+    rotate_deg: i32,
+    flip: String,
     remove_audio: bool,
-    container: Option<String>,      // mp4 / mkv / mov
+    container: Option<String>,
 }
 
-/// Export settings that make exactly the ticked changes (nothing else is touched).
 fn settings_for(c: &BatchChanges) -> ExportSettings {
     let mut s = ExportSettings::default();
     s.mode = "fast".to_string();
     if let Some((_, _, exact)) = c.trim {
         if exact {
-            // Frame-exact cut; files Smart can't handle are re-encoded instead.
             s.mode = "smart".to_string();
         }
     }
@@ -156,13 +150,10 @@ fn settings_for(c: &BatchChanges) -> ExportSettings {
     s
 }
 
-/// Tools > Batch Process Files: the changes ticked here are applied to every file, through the
-/// export queue.
 #[component]
 pub fn BatchModal(
     default_export_dir: String,
     on_close: EventHandler<()>,
-    /// The jobs, whether to start the queue now, and whether this window stays open.
     on_add_jobs: EventHandler<(Vec<BatchItem>, bool, bool)>,
 ) -> Element {
     let mut files = use_signal(Vec::<String>::new);
@@ -172,7 +163,7 @@ pub fn BatchModal(
     let mut rotate_deg = use_signal(|| 0i32);
     let mut flip = use_signal(|| "none".to_string());
     let mut remove_audio = use_signal(|| false);
-    let mut container = use_signal(|| "same".to_string()); // "same" | "mp4" | "mkv" | "mov"
+    let mut container = use_signal(|| "same".to_string());
     let mut next_to_source = use_signal(|| true);
     let start_dir = default_export_dir.clone();
     let mut out_dir = use_signal(move || {
@@ -234,7 +225,6 @@ pub fn BatchModal(
         || changes.remove_audio
         || changes.container.is_some();
 
-    // Reads every file, builds its settings and clip, then hands them to the queue.
     let mut run = move |start_now: bool, changes: BatchChanges| {
         if busy.read().is_some() || files.read().is_empty() {
             return;
@@ -261,7 +251,6 @@ pub fn BatchModal(
                     .unwrap_or_else(|_| Err("couldn't be read".to_string()))
                 {
                     Err(e) => {
-                        // The program's own text ("moov atom not found") says nothing to the user.
                         let reason = if e == "no video track" { "there is no video in this file" } else { "this file can't be opened as a video" };
                         errs.push(format!("{}: {}", name, reason));
                         skipped.push(path.clone());
@@ -293,7 +282,6 @@ pub fn BatchModal(
             if !items.is_empty() {
                 on_add_jobs.call((items, start_now, !errs.is_empty()));
                 if !errs.is_empty() {
-                    // The others are in the queue: starting again must not make them twice.
                     files.set(skipped);
                 }
             }

@@ -197,7 +197,6 @@ fn ensure_com_initialized() {
         fn CoInitializeEx(pvReserved: *mut std::ffi::c_void, dwCoInit: u32) -> i32;
     }
     unsafe {
-        // COINIT_APARTMENTTHREADED = 0x2
         let _ = CoInitializeEx(std::ptr::null_mut(), 0x2);
     }
 }
@@ -521,7 +520,6 @@ impl TaskbarState {
                     return;
                 }
 
-                // Work exists
                 if !self.is_processing_queue {
                     self.is_processing_queue = true;
                     self.batch_total = q_state.running + q_state.queued;
@@ -611,17 +609,14 @@ mod tests {
     #[test]
     fn test_batch_progress_calculation() {
         let mut state = TaskbarState::new(true);
-        // Start a batch with 4 jobs total
         state.is_processing_queue = true;
         state.batch_total = 4;
-        state.batch_completed = 1; // 1 already finished
+        state.batch_completed = 1;
 
-        // Current job at 50%
         let job_ratio = 0.5;
         let overall = (state.batch_completed as f64 + job_ratio) / (state.batch_total as f64);
-        assert_eq!(overall, 1.5 / 4.0); // 0.375 or 37.5%
+        assert_eq!(overall, 1.5 / 4.0);
 
-        // When 3 jobs finished, current job at 100%
         state.batch_completed = 3;
         let job_ratio = 1.0;
         let overall = (state.batch_completed as f64 + job_ratio) / (state.batch_total as f64);
@@ -632,7 +627,6 @@ mod tests {
     fn test_queue_update_remaining_calculation() {
         let mut state = TaskbarState::new(true);
 
-        // First update: 2 queued, 1 running
         let q1 = QueueBatchState {
             total: 3,
             queued: 2,
@@ -646,12 +640,10 @@ mod tests {
         assert_eq!(state.batch_total, 3);
         assert_eq!(state.batch_completed, 0);
 
-        // Second update: 1 queued, 1 running, 1 completed
         let remaining = 1 + 1;
         state.batch_completed = state.batch_total.saturating_sub(remaining);
         assert_eq!(state.batch_completed, 1);
 
-        // Third update: 0 queued, 1 running, 2 completed
         let remaining = 0 + 1;
         state.batch_completed = state.batch_total.saturating_sub(remaining);
         assert_eq!(state.batch_completed, 2);
@@ -662,7 +654,6 @@ mod tests {
         let mut state = TaskbarState::new(true);
         state.is_processing_queue = true;
 
-        // Standalone task should not override while queue is actively processing
         assert!(state.is_processing_queue);
         assert!(!state.has_active_standalone);
     }

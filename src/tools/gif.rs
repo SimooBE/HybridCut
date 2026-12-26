@@ -16,11 +16,9 @@ use crate::tools::modal::{options, Row, ToolProgressBar};
 
 const TEMP_NAME: &str = "hybridcut_anim_";
 
-/// What the file is made with. A finished one can be saved as long as nothing here changed.
 #[derive(Clone, PartialEq)]
 struct Look {
     webp: bool,
-    /// 0: the video's own width.
     width: u32,
     fps: f64,
     speed: f64,
@@ -47,8 +45,6 @@ struct Made {
     look: Look,
 }
 
-/// Frame rates to choose from, with the video's own one.
-/// A GIF can't go above 50: its times are in 1/100 s, and players slow down shorter ones.
 fn frame_rates(video_fps: f64, webp: bool) -> Vec<f64> {
     let max = if webp { 60.0 } else { 50.0 };
     let mut list: Vec<f64> = [10.0, 15.0, 20.0, 30.0, 50.0, 60.0]
@@ -62,7 +58,6 @@ fn frame_rates(video_fps: f64, webp: bool) -> Vec<f64> {
     list
 }
 
-/// The wanted frame rate, or the closest lower one this format has.
 fn pick_frame_rate(list: &[f64], wanted: f64) -> f64 {
     list.iter().copied().filter(|f| *f <= wanted + 0.5).last().unwrap_or(list[0])
 }
@@ -72,7 +67,6 @@ fn size_text(bytes: u64) -> String {
     if kb >= 1024.0 { format!("{:.2} MB", kb / 1024.0) } else { format!("{:.0} KB", kb) }
 }
 
-/// Deletes in the background: Windows keeps a file locked until the stopped process is gone.
 pub fn delete_soon(files: Vec<PathBuf>) {
     if files.is_empty() {
         return;
@@ -83,7 +77,6 @@ pub fn delete_soon(files: Vec<PathBuf>) {
             let left = files
                 .iter()
                 .filter(|f| f.exists())
-                // A folder is only removed when it is empty.
                 .filter(|f| if f.is_dir() { std::fs::remove_dir(f) } else { std::fs::remove_file(f) }.is_err())
                 .count();
             if left == 0 {
@@ -93,7 +86,6 @@ pub fn delete_soon(files: Vec<PathBuf>) {
     });
 }
 
-/// Previews left behind when the app was closed or crashed.
 fn delete_old_previews() {
     std::thread::spawn(|| {
         let Ok(dir) = std::fs::read_dir(std::env::temp_dir()) else { return };
@@ -114,7 +106,6 @@ fn delete_old_previews() {
 
 struct Job {
     video: VideoMetadata,
-    /// Crop, rotation, flip and colors of the video.
     edits: ExportSettings,
     start: f64,
     end: f64,
@@ -122,7 +113,6 @@ struct Job {
     out_path: PathBuf,
 }
 
-/// The ffmpeg arguments, and the color table to delete afterwards.
 fn build_args(job: &Job) -> Result<(Vec<String>, Option<PathBuf>), String> {
     let path = &job.video.file_path;
     let look = &job.look;
@@ -138,17 +128,13 @@ fn build_args(job: &Job) -> Result<(Vec<String>, Option<PathBuf>), String> {
         picture.extend(colors.matrix_tag_filter());
         lut_file = file;
     }
-    // GIF/WebP have no pixel aspect: DVD-style (non-square pixel) video is first brought to
-    // square pixels, otherwise a 16:9 DVD would come out 5:4.
     let square_px = "scale=trunc(iw*sar/2)*2:ih,setsar=1";
     let scale = if look.width > 0 {
         format!("{},scale='min({},iw)':-2:flags=lanczos", square_px, look.width)
     } else {
         format!("{},scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=lanczos", square_px)
     };
-    // Keep the video's colors: say which ones it uses, and WebP is always shown as BT.601.
     picture.push(if colors.hdr.is_some() {
-        // GIF and WebP have no HDR: convert it, or everything looks gray.
         format!(
             "{},scale=iw:ih{},setparams=colorspace=smpte170m:color_primaries=bt709:color_trc=bt709",
             scale,
@@ -168,9 +154,7 @@ fn build_args(job: &Job) -> Result<(Vec<String>, Option<PathBuf>), String> {
         chain.push(format!("setpts={:.4}*PTS", 1.0 / look.speed));
     }
     if look.smooth {
-        // Draws real in-between frames (not blended ones). At output size: far faster.
         chain.extend(picture);
-        // It never writes the last frames it gets, so it gets a few extra ones.
         let frames = ((job.end - job.start) / look.speed * look.fps).round().max(1.0);
         chain.push(format!(
             "tpad=stop=4:stop_mode=clone,minterpolate=fps={:.3}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1,trim=end_frame={}",
@@ -199,8 +183,6 @@ fn build_args(job: &Job) -> Result<(Vec<String>, Option<PathBuf>), String> {
             "medium" => (128, "bayer:bayer_scale=5"),
             _ => (64, "bayer:bayer_scale=5"),
         };
-        // The palette needs every frame before the first one is written, so ffmpeg's own
-        // progress stays at 0 for most of the time. showinfo reports the frames as they come.
         args.extend([
             "-filter_complex".to_string(),
             format!(
@@ -215,7 +197,6 @@ fn build_args(job: &Job) -> Result<(Vec<String>, Option<PathBuf>), String> {
     Ok((args, lut_file))
 }
 
-/// Makes the file. Ok(false): cancelled.
 async fn make_file(
     mut job: Job,
     cancelled: Arc<AtomicBool>,
@@ -230,7 +211,6 @@ async fn make_file(
     let out_path = job.out_path.clone();
     temp_files.borrow_mut().push(out_path.clone());
 
-    // Reads the video, so not on the window's own thread.
     let prepared = tokio::task::spawn_blocking(move || {
         crate::media::cutter::find_black_borders(&mut job.edits, &job.video.file_path, &job.video);
         build_args(&job)
@@ -265,7 +245,6 @@ async fn make_file(
     };
     child_pid.store(child.id().unwrap_or(0), Ordering::Relaxed);
 
-    // Part of the bar for preparing a GIF's frames. Writing it is the rest.
     let prepare_share = match (webp, smooth) {
         (true, _) => 0.0,
         (false, true) => 0.9,
@@ -333,7 +312,6 @@ pub fn GifMakerModal(
 ) -> Element {
     let mut webp = use_signal(|| false);
     let mut width = use_signal(|| 480u32);
-    // As smooth as the video itself, until another one is chosen.
     let video_fps = if video.fps > 0.0 { video.fps } else { 30.0 };
     let mut fps = use_signal(|| video_fps);
     let mut speed = use_signal(|| "1".to_string());
@@ -348,7 +326,6 @@ pub fn GifMakerModal(
 
     let cancelled = use_hook(|| Arc::new(AtomicBool::new(false)));
     let child_pid = use_hook(|| Arc::new(AtomicU32::new(0)));
-    // Previews and color tables of this window.
     let temp_files = use_hook(|| {
         delete_old_previews();
         Rc::new(RefCell::new(Vec::<PathBuf>::new()))
@@ -366,7 +343,6 @@ pub fn GifMakerModal(
     let rates = frame_rates(video_fps, *webp.read());
     let speed_value = speed.read().parse::<f64>().unwrap_or(1.0);
     let picked_fps = pick_frame_rate(&rates, *fps.read());
-    // More frames per second than the video has at this speed: draw them, or they only repeat.
     let can_smooth = picked_fps > video_fps * speed_value + 0.5;
     let look = Look {
         webp: *webp.read(),
@@ -427,7 +403,6 @@ pub fn GifMakerModal(
                         error_msg.set(Some(e));
                     }
                 }
-                // Only the file on screen is still needed.
                 let shown = made.peek().as_ref().map(|m| m.path.clone());
                 let (keep, unused): (Vec<_>, Vec<_>) =
                     temp_files.take().into_iter().partition(|f| Some(f) == shown.as_ref());
@@ -577,7 +552,6 @@ pub fn GifMakerModal(
                                         id: "hc-gif-preview",
                                         class: "max-w-full object-contain",
                                         style: "max-height: 168px;",
-                                        // Bring the finished picture into view.
                                         onload: move |_| {
                                             let _ = dioxus::document::eval(
                                                 "document.getElementById('hc-gif-preview')?.scrollIntoView({ block: 'end', behavior: 'smooth' });",

@@ -1,4 +1,3 @@
-# Build outputs
 /dist
 /dist-arm64
 /dist-linux
@@ -7,10 +6,8 @@
 *.deb
 *.tar.gz
 
-# Node dependencies
 /node_modules
 
-# Heavy bundled binaries & DLLs (not committed to git)
 resources/*.exe
 resources/*.dll
 resources-arm64/*.exe
@@ -19,10 +16,8 @@ resources-linux/ffmpeg
 resources-linux/ffprobe
 resources-linux/*.so.*
 
-# Environment & logs
 *.log
 .DS_Store
 Thumbs.db
 
-# Local backups made while editing (not part of the project)
 /_backups

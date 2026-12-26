@@ -1,4 +1,3 @@
-// HybridCut Color Grading Engine (WebGL2 + Auto-Balance)
 (function () {
     const VERTEX_SHADER_SRC = `#version 300 es
     in vec2 a_pos;
@@ -18,10 +17,10 @@
 
     uniform float u_temp;
     uniform float u_tint;
-    uniform vec4 u_lift;   // r, g, b, master
-    uniform vec4 u_gamma;  // r, g, b, master
-    uniform vec4 u_gain;   // r, g, b, master
-    uniform vec4 u_offset; // r, g, b, master
+    uniform vec4 u_lift;
+    uniform vec4 u_gamma;
+    uniform vec4 u_gain;
+    uniform vec4 u_offset;
     uniform float u_lumaMix;
     uniform float u_shadows;
     uniform float u_highlights;
@@ -42,7 +41,6 @@
     vec3 applyColorGrade(vec3 rgbIn) {
         vec3 c = clamp(rgbIn, 0.0, 1.0);
 
-        // 1. White Balance (Temperature & Tint) with Rec.709 Luma Preservation
         if (abs(u_temp) > 0.0001 || abs(u_tint) > 0.0001) {
             float temp = clamp(u_temp / 100.0, -1.0, 1.0);
             float tint = clamp(u_tint / 100.0, -1.0, 1.0);
@@ -58,28 +56,24 @@
         float lumaMix = clamp(u_lumaMix / 100.0, 0.0, 1.0);
         const vec3 lumaWeights = vec3(0.2126, 0.7152, 0.0722);
 
-        // 2a. Offset (Global printer light)
         if (dot(abs(u_offset), vec4(1.0)) > 0.0001) {
             float dl = dot(u_offset.rgb, lumaWeights);
             vec3 d = (u_offset.rgb - lumaMix * dl) + vec3(u_offset.a);
             c += 0.45 * d;
         }
 
-        // 2b. Lift (Shadows pivot around white 1.0)
         if (dot(abs(u_lift), vec4(1.0)) > 0.0001) {
             float dl = dot(u_lift.rgb, lumaWeights);
             vec3 l = 0.45 * ((u_lift.rgb - lumaMix * dl) + vec3(u_lift.a));
             c = c * (1.0 - l) + l;
         }
 
-        // 2c. Gain (Highlights scale around black 0.0)
         if (dot(abs(u_gain), vec4(1.0)) > 0.0001) {
             float dl = dot(u_gain.rgb, lumaWeights);
             vec3 g = max(vec3(0.05), vec3(1.0) + 0.85 * ((u_gain.rgb - lumaMix * dl) + vec3(u_gain.a)));
             c *= g;
         }
 
-        // 2d. Gamma (Midtones power law)
         if (dot(abs(u_gamma), vec4(1.0)) > 0.0001) {
             float dl = dot(u_gamma.rgb, lumaWeights);
             vec3 gm = clamp((u_gamma.rgb - lumaMix * dl) + vec3(u_gamma.a), -1.0, 1.0);
@@ -87,7 +81,6 @@
             c = pow(clamp(c, 0.0, 1.0), expVal);
         }
 
-        // 3. Shadows & Highlights Tonal Zone Recovery
         if (abs(u_shadows) > 0.0001 || abs(u_highlights) > 0.0001) {
             float y = clamp(dot(c, lumaWeights), 0.0, 1.0);
             float sh = clamp(u_shadows / 100.0, -1.0, 1.0) * 0.35;
@@ -99,7 +92,6 @@
             c += vec3(delta);
         }
 
-        // 4. Contrast & Pivot (S-Curve)
         if (abs(u_contrast) > 0.0001) {
             float cNorm = clamp(u_contrast / 100.0, -1.0, 1.0);
             float cPower = cNorm >= 0.0 ? (1.0 + cNorm * 1.15) : max(0.15, 1.0 + cNorm * 0.72);
@@ -119,7 +111,6 @@
             }
         }
 
-        // 5. Custom Spline Curves (1D LUT Texture: R=Red, G=Green, B=Blue, A=Master)
         if (u_hasCurves == 1) {
             c = clamp(c, 0.0, 1.0);
             c.r = texture(u_curveTex, vec2(c.r, 0.5)).r;
@@ -130,7 +121,6 @@
             c.b = texture(u_curveTex, vec2(c.b, 0.5)).a;
         }
 
-        // 6. Hue Rotation, Saturation & Color Boost (Skin-Protected Vibrance)
         if (abs(u_hue) > 0.0001 || abs(u_saturation) > 0.0001 || abs(u_colorBoost) > 0.0001) {
             c = clamp(c, 0.0, 1.0);
             float y = dot(c, lumaWeights);
@@ -191,7 +181,6 @@
 
         vec3 graded = applyColorGrade(src.rgb);
 
-        // 7. Spatial Midtone Detail (Local Clarity / Softening)
         if (abs(u_midtoneDetail) > 0.5) {
             const vec3 lumaW = vec3(0.2126, 0.7152, 0.0722);
             vec2 stepUv = u_texelSize * 1.6;
@@ -202,7 +191,6 @@
             float yCenter = dot(src.rgb, lumaW);
             float yBlur = 0.25 * (dot(n1, lumaW) + dot(n2, lumaW) + dot(n3, lumaW) + dot(n4, lumaW));
             float detail = yCenter - yBlur;
-            // Midtone bell curve weight: 4 * Y * (1 - Y) peaks at Y=0.5, 0 at 0 and 1
             float midWeight = 4.0 * yCenter * (1.0 - yCenter);
             float amount = (u_midtoneDetail / 100.0) * 1.6 * midWeight;
             graded = clamp(graded + vec3(detail * amount), 0.0, 1.0);
@@ -471,7 +459,6 @@
                 this.initWebGL(canvas);
             }
 
-            // Ensure split-screen wipe handle overlay inside #hybridcut-canvas-container
             const outerContainer = document.getElementById('hybridcut-canvas-container');
             if (outerContainer && !document.getElementById('hybridcut-split-wipe-ui')) {
                 const splitUi = document.createElement('div');
@@ -592,7 +579,6 @@
             this._program = prog;
             gl.useProgram(prog);
 
-            // Fullscreen quad with Vertex Array Object (VAO)
             const vao = gl.createVertexArray();
             gl.bindVertexArray(vao);
             this._vao = vao;
@@ -607,7 +593,6 @@
             gl.enableVertexAttribArray(posLoc);
             gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
 
-            // Video texture
             const vTex = gl.createTexture();
             gl.bindTexture(gl.TEXTURE_2D, vTex);
             gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -616,7 +601,6 @@
             gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
             this._videoTex = vTex;
 
-            // 1D Curve LUT texture (256x1 RGBA)
             const cTex = gl.createTexture();
             gl.bindTexture(gl.TEXTURE_2D, cTex);
             gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -702,9 +686,6 @@
             if (this._rafId) cancelAnimationFrame(this._rafId);
             const tick = () => {
                 this.bindVideoEvents();
-                // An inactive grade must not keep a second 60 Hz JavaScript loop
-                // alive beside the video decoder. Render once to hide the overlay,
-                // then wait until grading is enabled again.
                 if (!this.isGradeActive()) {
                     this.renderFrame();
                     this._dirty = false;
@@ -763,7 +744,6 @@
                 gl.bindVertexArray(this._vao);
             }
 
-            // Bind video or live preview frame
             gl.activeTexture(gl.TEXTURE0);
             gl.bindTexture(gl.TEXTURE_2D, this._videoTex);
             try {
@@ -774,7 +754,6 @@
             }
             gl.uniform1i(this._uniforms.videoTex, 0);
 
-            // Bind 1D Curve LUT texture
             gl.activeTexture(gl.TEXTURE1);
             gl.bindTexture(gl.TEXTURE_2D, this._curveTex);
             gl.uniform1i(this._uniforms.curveTex, 1);
@@ -805,7 +784,6 @@
             gl.uniform1i(u.gradeEnabled, s.enabled ? 1 : 0);
             gl.uniform1i(u.splitEnabled, (this.splitEnabled && this.panelOpen) ? 1 : 0);
             gl.uniform1f(u.splitPos, typeof this.splitPos === 'number' ? this.splitPos : 0.5);
-            // Split line follows the accent color (CSS var "r, g, b").
             const acc = (getComputedStyle(document.documentElement).getPropertyValue('--accent-500-rgb') || '166, 255, 18')
                 .split(',').map(function (v) { return (parseFloat(v) || 0) / 255; });
             gl.uniform3f(u.splitColor, acc[0] || 0, acc[1] || 0, acc[2] || 0);
@@ -864,7 +842,6 @@
                 satSum += (Math.max(r, g, b) - Math.min(r, g, b));
             }
 
-            // Find 1% black point and 99% white point
             let acc = 0, p01 = 0, p50 = 128, p99 = 255;
             for (let i = 0; i < 256; i++) {
                 acc += histY[i];
@@ -877,10 +854,8 @@
             const whiteNorm = p99 / 255;
             const medNorm = p50 / 255;
 
-            // Brightness (midtone gamma) moves the median toward middle grey
             const gammaMaster = Math.max(-0.25, Math.min(0.28, (0.45 - medNorm) * 0.85));
 
-            // White balance from midtones
             let temperature = 0, tint = 0;
             if (countMid > 50) {
                 const avgR = sumMidR / countMid;
@@ -892,7 +867,6 @@
             }
 
             const dynRange = whiteNorm - blackNorm;
-            // Only add contrast / vibrance when the frame actually needs it.
             const contrast = dynRange < 0.72 ? Math.round((0.82 - dynRange) * 45) : 0;
             const avgSat = satSum / nPixels;
             const colorBoost = avgSat < 0.22 ? Math.round((0.26 - avgSat) * 85) : 0;

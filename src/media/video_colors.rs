@@ -1,15 +1,8 @@
-//! Which color standard a video uses, so pictures, previews and exports all show the same colors.
-//!
-//! Video stores colors in one of a few ways (BT.601 for SD, BT.709 for HD, BT.2020 for HDR) and
-//! says which one in its color tags. Many files have no tags, or only some. Players then go by
-//! size: BT.709 from 720 lines up, BT.601 below. HybridCut follows the same rule.
-
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::SystemTime;
 
-/// The two kinds of HDR brightness curves.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Hdr {
     Pq,
@@ -18,17 +11,13 @@ pub enum Hdr {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct VideoColors {
-    /// Name for the scale filter's `in_color_matrix` / `out_color_matrix`.
     pub matrix: &'static str,
-    /// The file has all three color tags, so nothing has to be guessed.
     pub tagged: bool,
     pub hdr: Option<Hdr>,
-    /// The video stores RGB (some screen recordings). `matrix` is then the one to convert to.
     pub rgb: bool,
 }
 
 impl VideoColors {
-    /// `text` holds ffprobe's `name=value` lines.
     fn from_probe(text: &str) -> Option<Self> {
         let value = |name: &str| {
             text.lines()
@@ -64,9 +53,6 @@ impl VideoColors {
         Some(Self { matrix, tagged, hdr, rgb })
     }
 
-    /// Filter that writes the missing color tags. Needed when the picture size changes: players
-    /// go by size when there are no tags, so an HD video cropped below 720 lines would be shown
-    /// with SD colors. None when the video already has its tags.
     pub fn tag_filter(&self) -> Option<String> {
         if self.tagged && !self.rgb {
             return None;
@@ -75,8 +61,6 @@ impl VideoColors {
         Some(format!("setparams=colorspace={tag}:color_primaries={tag}:color_trc={tag}"))
     }
 
-    /// Filter that writes the tag for `matrix` again. The color adjustments go through RGB, which
-    /// drops it.
     pub fn matrix_tag_filter(&self) -> Option<String> {
         let tag = match self.matrix {
             "auto" => return None,
@@ -87,12 +71,10 @@ impl VideoColors {
         Some(format!("setparams=colorspace={tag}"))
     }
 
-    /// Options to add to a `scale` filter that converts this video to the colors of `target`.
     pub fn scale_options(&self, target: &str) -> String {
         format!(":in_color_matrix={}:out_color_matrix={}:{}", self.matrix, target, SCALE_FLAGS)
     }
 
-    /// `scale_options`, but HDR also becomes normal video, with the brightness the preview shows.
     pub fn sdr_options(&self, target: &str) -> String {
         let Some(lut) = self.hdr.and_then(hdr_lut_file) else {
             return self.scale_options(target);
@@ -105,7 +87,6 @@ impl VideoColors {
         )
     }
 
-    /// `sdr_options` for a frame saved as a picture: JPEG and WebP are always shown as BT.601.
     pub fn still_options(&self) -> String {
         self.sdr_options("bt601")
     }
@@ -113,8 +94,6 @@ impl VideoColors {
 
 const SCALE_FLAGS: &str = "flags=bicubic+accurate_rnd+full_chroma_int";
 
-/// Table for ffmpeg's `lut3d` filter that turns HDR into normal video. Written once to the
-/// temporary folder. None when that fails.
 fn hdr_lut_file(hdr: Hdr) -> Option<PathBuf> {
     let name = if hdr == Hdr::Pq { "pq" } else { "hlg" };
     let path = std::env::temp_dir().join(format!("hybridcut_hdr_{name}_1.cube"));
@@ -132,7 +111,6 @@ fn hdr_lut_file(hdr: Hdr) -> Option<PathBuf> {
             }
         }
     }
-    // Several exports can start together: write under another name, then move it into place.
     let part = path.with_extension(format!("{}_{}.part", std::process::id(), fastrand::u32(..)));
     std::fs::write(&part, text).ok()?;
     if std::fs::rename(&part, &path).is_err() {
@@ -141,10 +119,7 @@ fn hdr_lut_file(hdr: Hdr) -> Option<PathBuf> {
     path.exists().then_some(path)
 }
 
-/// One HDR color (BT.2020, 0 to 1) as a normal screen color. Follows what the preview's browser
-/// engine shows for HDR video on a normal screen.
 fn hdr_to_sdr(hdr: Hdr, rgb: [f64; 3]) -> [f64; 3] {
-    // Light, where 1.0 is the white of a normal picture (203 nits).
     let light = match hdr {
         Hdr::Pq => rgb.map(|v| {
             let p = v.powf(1.0 / 78.84375);
@@ -163,8 +138,6 @@ fn hdr_to_sdr(hdr: Hdr, rgb: [f64; 3]) -> [f64; 3] {
             scene.map(|v| v * luma.max(1e-9).powf(0.2) * 1000.0 / 203.0)
         }
     };
-    // Normal brightness is halved to make room for highlights, which are pressed together up to
-    // 1000 nits.
     let max = light[0].max(light[1]).max(light[2]);
     let gain = if max >= 1000.0 / 203.0 {
         1.0 / max
@@ -173,7 +146,6 @@ fn hdr_to_sdr(hdr: Hdr, rgb: [f64; 3]) -> [f64; 3] {
         (1.0 - 0.045 * over) / (2.0 * (1.0 + 0.275 * over))
     };
     let [r, g, b] = light.map(|v| v * gain);
-    // BT.2020 to the smaller range of normal screens, then the screen's brightness curve.
     [
         1.660491 * r - 0.587641 * g - 0.072850 * b,
         -0.124550 * r + 1.132900 * g - 0.008349 * b,
@@ -185,7 +157,6 @@ fn hdr_to_sdr(hdr: Hdr, rgb: [f64; 3]) -> [f64; 3] {
     })
 }
 
-/// The colors of the first video track of a file. Remembered per file.
 pub fn video_colors(file_path: &str) -> VideoColors {
     type Key = (String, Option<SystemTime>);
     static CACHE: Mutex<Vec<(Key, VideoColors)>> = Mutex::new(Vec::new());
@@ -201,7 +172,7 @@ pub fn video_colors(file_path: &str) -> VideoColors {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        cmd.creation_flags(0x08000000);
     }
     let out = cmd
         .args([
@@ -214,7 +185,6 @@ pub fn video_colors(file_path: &str) -> VideoColors {
         .output();
     let found = out.ok().and_then(|o| VideoColors::from_probe(&String::from_utf8_lossy(&o.stdout)));
     let Some(colors) = found else {
-        // Unreadable: leave the colors to ffmpeg.
         return VideoColors { matrix: "auto", tagged: true, hdr: None, rgb: false };
     };
     if let Ok(mut cache) = CACHE.lock() {
@@ -245,7 +215,6 @@ mod tests {
         assert_eq!(colors(720, "yuv420p", none).matrix, "bt709");
         assert_eq!(colors(534, "yuv420p", none).matrix, "bt601");
         assert!(colors(1080, "yuv420p", none).tag_filter().unwrap().contains("color_trc=bt709"));
-        // One tag alone is ignored by players, so it doesn't count.
         assert_eq!(colors(480, "yuv420p", ["bt709", "unknown", "unknown"]).matrix, "bt601");
     }
 
@@ -263,7 +232,6 @@ mod tests {
     #[test]
     fn hdr_becomes_normal_brightness() {
         assert_eq!(hdr_to_sdr(Hdr::Pq, [0.0; 3]), [0.0; 3]);
-        // White of a normal picture (203 nits) in both curves, and the brightest highlight.
         for (hdr, white) in [(Hdr::Pq, 0.5807), (Hdr::Hlg, 0.7499)] {
             let c = hdr_to_sdr(hdr, [white; 3]);
             assert!(c.iter().all(|v| (v - 0.735).abs() < 0.01), "{:?} {:?}", hdr, c);

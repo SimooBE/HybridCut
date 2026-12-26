@@ -9,7 +9,6 @@ pub struct AudioChannelWarningBannerProps {
     pub on_apply_repair: EventHandler<String>,
 }
 
-/// Warning banner toast notification shown when a video has single-channel or alternating audio issues.
 #[component]
 pub fn AudioChannelWarningBanner(props: AudioChannelWarningBannerProps) -> Element {
     let status = &props.issue.status;

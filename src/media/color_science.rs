@@ -1,9 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-/// Represents a single Primary Color Wheel (Lift, Gamma, Gain, or Offset).
-/// `r`, `g`, `b` are chroma/channel offsets in `[-1.0, 1.0]` (0.0 is neutral).
-/// `master` is the master luminance jog wheel offset in `[-1.0, 1.0]` (0.0 is neutral).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub struct ColorWheelValue {
     #[serde(default)]
@@ -36,7 +33,6 @@ impl ColorWheelValue {
     }
 }
 
-/// Control point on a Custom Curve (`x` input in `[0.0, 1.0]`, `y` output in `[0.0, 1.0]`).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub struct CurvePoint {
     pub x: f64,
@@ -113,13 +109,11 @@ fn default_lut_intensity() -> f64 {
     100.0
 }
 
-/// Complete Color Grading state.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ColorGradeSettings {
     #[serde(default)]
     pub enabled: bool,
 
-    // Primary Color Wheels (Lift / Gamma / Gain / Offset)
     #[serde(default)]
     pub lift: ColorWheelValue,
     #[serde(default)]
@@ -131,33 +125,30 @@ pub struct ColorGradeSettings {
     #[serde(default = "default_luma_mix", alias = "lumaMix")]
     pub luma_mix: f64,
 
-    // Primary Bars / Sliders
     #[serde(default)]
-    pub temperature: f64, // -100..+100 (Cool Blue .. Warm Amber)
+    pub temperature: f64,
     #[serde(default)]
-    pub tint: f64,        // -100..+100 (Green .. Magenta)
+    pub tint: f64,
     #[serde(default)]
-    pub contrast: f64,    // -100..+100 (S-curve contrast around pivot)
+    pub contrast: f64,
     #[serde(default = "default_pivot")]
-    pub pivot: f64,       // 0.10..0.90 (Contrast center pivot, default 0.435)
+    pub pivot: f64,
     #[serde(default, alias = "midtoneDetail")]
-    pub midtone_detail: f64, // -100..+100 (Local midtone clarity / skin softening)
+    pub midtone_detail: f64,
     #[serde(default, alias = "colorBoost")]
-    pub color_boost: f64, // -100..+100 (Skin-protected vibrance)
+    pub color_boost: f64,
     #[serde(default)]
-    pub shadows: f64,     // -100..+100 (Shadow tonal zone recovery/depth)
+    pub shadows: f64,
     #[serde(default)]
-    pub highlights: f64,  // -100..+100 (Highlight tonal zone recovery/gain)
+    pub highlights: f64,
     #[serde(default)]
-    pub saturation: f64,  // -100..+100 (-100 = monochrome, 0 = normal, +100 = 2x)
+    pub saturation: f64,
     #[serde(default)]
-    pub hue: f64,         // -180..+180 degrees
+    pub hue: f64,
 
-    // Custom Spline Curves (Y, R, G, B)
     #[serde(default)]
     pub curves: ColorCurves,
 
-    // Legacy fields retained for backwards-compatible project deserialization
     #[serde(default, skip_serializing)]
     pub lut_path: Option<String>,
     #[serde(default = "default_lut_intensity", skip_serializing)]
@@ -191,7 +182,6 @@ impl Default for ColorGradeSettings {
 }
 
 impl ColorGradeSettings {
-    /// Returns true if any parameter deviates from neutral (regardless of `enabled`).
     pub fn has_adjustments(&self) -> bool {
         !self.lift.is_neutral()
             || !self.gamma.is_neutral()
@@ -210,19 +200,16 @@ impl ColorGradeSettings {
             || !self.curves.is_neutral()
     }
 
-    /// Returns true if color grading is enabled AND has non-neutral adjustments.
     pub fn is_active(&self) -> bool {
         self.enabled && self.has_adjustments()
     }
 
-    /// Resets all grading parameters to neutral while preserving `enabled`.
     pub fn reset_parameters(&mut self) {
         let was_enabled = self.enabled;
         *self = Self::default();
         self.enabled = was_enabled;
     }
 
-    /// Short human-readable summary of active adjustments for UI badges.
     pub fn summary_badge(&self) -> String {
         if !self.is_active() {
             return "Inactive".to_string();
@@ -261,8 +248,6 @@ impl ColorGradeSettings {
     }
 }
 
-/// Evaluates Fritsch-Carlson monotonic cubic Hermite spline at `lut_size` evenly spaced samples in `[0.0, 1.0]`.
-/// Guaranteed C1 smooth and overshoot-free between control points.
 pub fn evaluate_monotonic_spline(points: &[CurvePoint], lut_size: usize) -> Vec<f64> {
     let n_samples = lut_size.max(2);
     if points.is_empty() {
@@ -277,7 +262,6 @@ pub fn evaluate_monotonic_spline(points: &[CurvePoint], lut_size: usize) -> Vec<
         .collect();
     sorted.sort_by(|a, b| a.x.partial_cmp(&b.x).unwrap_or(std::cmp::Ordering::Equal));
 
-    // Deduplicate points with virtually identical X
     let mut pts: Vec<CurvePoint> = Vec::with_capacity(sorted.len());
     for p in sorted {
         if let Some(last) = pts.last_mut() {
@@ -304,7 +288,6 @@ pub fn evaluate_monotonic_spline(points: &[CurvePoint], lut_size: usize) -> Vec<
         ms[i] = dy[i] / dx[i];
     }
 
-    // Tangents at each knot
     let mut c1 = vec![0.0; n];
     c1[0] = ms[0];
     c1[n - 1] = ms[n - 2];
@@ -321,7 +304,6 @@ pub fn evaluate_monotonic_spline(points: &[CurvePoint], lut_size: usize) -> Vec<
         }
     }
 
-    // Fritsch-Carlson monotonicity constraint
     for i in 0..(n - 1) {
         if ms[i].abs() < 1e-9 {
             c1[i] = 0.0;
@@ -346,7 +328,6 @@ pub fn evaluate_monotonic_spline(points: &[CurvePoint], lut_size: usize) -> Vec<
         } else if x >= pts[n - 1].x {
             pts[n - 1].y
         } else {
-            // Find segment
             let mut seg = 0;
             for i in 0..(n - 1) {
                 if x >= pts[i].x && x <= pts[i + 1].x {
@@ -380,7 +361,6 @@ fn sample_1d_lut(lut: &[f64], val: f64) -> f64 {
     lut[idx0] * (1.0 - frac) + lut[idx1] * frac
 }
 
-/// Precomputed 1D Curve tables for fast batch pixel evaluation.
 pub struct CompiledColorGrade {
     pub settings: ColorGradeSettings,
     pub curve_master: Vec<f64>,
@@ -408,8 +388,6 @@ impl CompiledColorGrade {
         }
     }
 
-    /// Evaluates the color grading pipeline on an RGB pixel in `[0.0, 1.0]`.
-    /// This exact math is mirrored in `assets/color_grading.js` WebGL2 fragment shader.
     pub fn evaluate_pixel(&self, r_in: f64, g_in: f64, b_in: f64) -> (f64, f64, f64) {
         let s = &self.settings;
         if !s.enabled {
@@ -424,7 +402,6 @@ impl CompiledColorGrade {
         let mut g = g_in.clamp(0.0, 1.0);
         let mut b = b_in.clamp(0.0, 1.0);
 
-        // 1. White Balance (Temperature & Tint) with Rec.709 Luma Preservation
         if s.temperature.abs() > 1e-4 || s.tint.abs() > 1e-4 {
             let temp = (s.temperature / 100.0).clamp(-1.0, 1.0);
             let tint = (s.tint / 100.0).clamp(-1.0, 1.0);
@@ -437,10 +414,8 @@ impl CompiledColorGrade {
             b *= gb / luma_scale;
         }
 
-        // 2. Primary Wheels: Offset, Lift, Gain, Gamma with Luma Mix
         let luma_mix = (s.luma_mix / 100.0).clamp(0.0, 1.0);
 
-        // 2a. Offset (Global printer lights)
         if !s.offset.is_neutral() {
             let dl = 0.2126 * s.offset.r + 0.7152 * s.offset.g + 0.0722 * s.offset.b;
             let dr = (s.offset.r - luma_mix * dl) + s.offset.master;
@@ -451,7 +426,6 @@ impl CompiledColorGrade {
             b += 0.45 * db;
         }
 
-        // 2b. Lift (Shadows pivot around white 1.0)
         if !s.lift.is_neutral() {
             let dl = 0.2126 * s.lift.r + 0.7152 * s.lift.g + 0.0722 * s.lift.b;
             let lr = 0.45 * ((s.lift.r - luma_mix * dl) + s.lift.master);
@@ -462,7 +436,6 @@ impl CompiledColorGrade {
             b = b * (1.0 - lb) + lb;
         }
 
-        // 2c. Gain (Highlights scale around black 0.0)
         if !s.gain.is_neutral() {
             let dl = 0.2126 * s.gain.r + 0.7152 * s.gain.g + 0.0722 * s.gain.b;
             let gr = (1.0 + 0.85 * ((s.gain.r - luma_mix * dl) + s.gain.master)).max(0.05);
@@ -473,7 +446,6 @@ impl CompiledColorGrade {
             b *= gb;
         }
 
-        // 2d. Gamma (Midtones power law)
         if !s.gamma.is_neutral() {
             let dl = 0.2126 * s.gamma.r + 0.7152 * s.gamma.g + 0.0722 * s.gamma.b;
             let gmr = (s.gamma.r - luma_mix * dl) + s.gamma.master;
@@ -487,7 +459,6 @@ impl CompiledColorGrade {
             b = b.clamp(0.0, 1.0).powf(exp_b);
         }
 
-        // 3. Shadows & Highlights Tonal Zone Recovery
         if s.shadows.abs() > 1e-4 || s.highlights.abs() > 1e-4 {
             let y = (0.2126 * r + 0.7152 * g + 0.0722 * b).clamp(0.0, 1.0);
             let sh = (s.shadows / 100.0).clamp(-1.0, 1.0) * 0.35;
@@ -501,7 +472,6 @@ impl CompiledColorGrade {
             b += delta;
         }
 
-        // 4. Contrast & Pivot (S-Curve anchored at Pivot)
         if s.contrast.abs() > 1e-4 {
             let c_norm = (s.contrast / 100.0).clamp(-1.0, 1.0);
             let c_power = if c_norm >= 0.0 {
@@ -527,7 +497,6 @@ impl CompiledColorGrade {
             b = eval_scurve(b);
         }
 
-        // 5. Custom Spline Curves (R, G, B then Master Y)
         if self.has_curves {
             r = sample_1d_lut(&self.curve_r, r);
             g = sample_1d_lut(&self.curve_g, g);
@@ -537,7 +506,6 @@ impl CompiledColorGrade {
             b = sample_1d_lut(&self.curve_master, b);
         }
 
-        // 6. Hue Rotation, Saturation & Color Boost (Skin-Protected Vibrance)
         if s.hue.abs() > 1e-4 || s.saturation.abs() > 1e-4 || s.color_boost.abs() > 1e-4 {
             r = r.clamp(0.0, 1.0);
             g = g.clamp(0.0, 1.0);
@@ -551,7 +519,6 @@ impl CompiledColorGrade {
                 let theta = s.hue.to_radians();
                 let cos_a = theta.cos();
                 let sin_a = theta.sin();
-                // Luminance-preserving chroma rotation in Rec.709 plane
                 let cb = -0.1146 * dr - 0.3854 * dg + 0.5000 * db;
                 let cr = 0.5000 * dr - 0.4542 * dg - 0.0458 * db;
                 let cb_rot = cb * cos_a - cr * sin_a;
@@ -569,7 +536,6 @@ impl CompiledColorGrade {
                 let cur_sat = (max_c - min_c).clamp(0.0, 1.0);
                 let vib = (s.color_boost / 100.0).clamp(-1.0, 1.0);
                 let mut vib_weight = 1.0 - cur_sat * cur_sat;
-                // Protect natural skin tones when boosting vibrance
                 if vib > 0.0 && r > g && g > b && (r - b) > 0.08 {
                     vib_weight *= 0.6;
                 }
@@ -594,12 +560,11 @@ impl CompiledColorGrade {
     }
 }
 
-/// Parsed 3D `.cube` LUT file.
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
 pub struct ParsedCubeLut {
     pub size: usize,
-    pub data: Vec<[f64; 3]>, // size * size * size entries, R fastest, then G, then B
+    pub data: Vec<[f64; 3]>,
 }
 
 #[allow(dead_code)]
@@ -692,7 +657,6 @@ impl ParsedCubeLut {
     }
 }
 
-/// Generates a standard 3D `.cube` LUT file string (e.g. `size = 33` -> 35,937 lattice points).
 pub fn generate_cube_lut_string(settings: &ColorGradeSettings, size: usize) -> String {
     let lut_size = size.clamp(17, 65);
     let compiled = CompiledColorGrade::new(settings);
@@ -718,7 +682,6 @@ pub fn generate_cube_lut_string(settings: &ColorGradeSettings, size: usize) -> S
     out
 }
 
-/// Pixel format to return to after the LUT, so the export keeps the source's format and bit depth.
 fn grade_output_pix_fmt(src_pix_fmt: Option<&str>) -> &'static str {
     match src_pix_fmt.unwrap_or("") {
         "yuv420p10le" => "yuv420p10le",
@@ -730,11 +693,6 @@ fn grade_output_pix_fmt(src_pix_fmt: Option<&str>) -> &'static str {
     }
 }
 
-/// Writes a temporary `.cube` 3D LUT file and builds the FFmpeg `-vf` filter strings.
-/// The YUV->RGB and RGB->YUV conversions around the LUT use the same matrix, the video's own one
-/// (`VideoColors::matrix`); letting FFmpeg pick them on its own reads BT.709 video and writes it
-/// back as BT.601, shifting every color.
-/// Returns `(vf_filters, optional_temp_lut_path_to_cleanup)`.
 pub fn build_ffmpeg_color_filters(
     settings: &ColorGradeSettings,
     matrix: &str,
@@ -746,7 +704,6 @@ pub fn build_ffmpeg_color_filters(
 
     let mut filters = Vec::new();
 
-    // Generate 33x33x33 3D LUT for all tonal/color/wheel/curve transformations
     let lut_content = generate_cube_lut_string(settings, 33);
     let temp_dir = std::env::temp_dir();
     let unique_id = std::time::SystemTime::now()
@@ -757,7 +714,6 @@ pub fn build_ffmpeg_color_filters(
     std::fs::write(&file_path, lut_content)
         .map_err(|e| format!("Failed to write temporary 3D LUT: {}", e))?;
 
-    // Escape Windows drive colon and backslashes for FFmpeg filtergraph parser
     let escaped_path = file_path
         .to_string_lossy()
         .replace('\\', "/")
@@ -774,7 +730,6 @@ pub fn build_ffmpeg_color_filters(
     ));
     let temp_lut_path = Some(file_path);
 
-    // Spatial Midtone Detail (Clarity / Sharpening / Softening)
     if settings.midtone_detail.abs() > 0.5 {
         let amount = ((settings.midtone_detail / 100.0) * 1.1).clamp(-1.2, 1.5);
         filters.push(format!("unsharp=5:5:{:.3}:5:5:0.0", amount));
@@ -909,7 +864,7 @@ mod tests {
 
     #[test]
     fn test_cube_lut_generation_and_parsing() {
-        let preset = (COLOR_GRADE_PRESETS[2].build)(); // Vivid
+        let preset = (COLOR_GRADE_PRESETS[2].build)();
         let cube_str = generate_cube_lut_string(&preset, 17);
         let parsed = ParsedCubeLut::parse(&cube_str).expect("Should parse generated .cube LUT");
         assert_eq!(parsed.size, 17);
@@ -925,7 +880,7 @@ mod tests {
 
     #[test]
     fn test_build_ffmpeg_color_filters_and_reset() {
-        let mut grade = (COLOR_GRADE_PRESETS[0].build)(); // Warm
+        let mut grade = (COLOR_GRADE_PRESETS[0].build)();
         grade.midtone_detail = 25.0;
         assert!(grade.is_active());
 

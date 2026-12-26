@@ -70,7 +70,6 @@ pub struct VideoMetadata {
     pub avg_fps: Option<f64>,
     #[serde(default)]
     pub rotation: i32,
-    /// The source has a cover image (MP4 attached picture / MKV image attachment).
     #[serde(default, alias = "hasCover")]
     pub has_cover: bool,
     #[serde(skip)]
@@ -90,7 +89,6 @@ pub struct CropRect {
 }
 
 impl CropRect {
-    /// The same part after a quarter turn to the right.
     fn quarter_turn(self) -> Self {
         Self { x: (1.0 - self.y - self.height).max(0.0), y: self.x, width: self.height, height: self.width }
     }
@@ -103,13 +101,11 @@ impl CropRect {
         }
     }
 
-    /// A part of the video as it is in the file, on the video turned and then flipped like this.
     pub fn oriented(self, rotate_deg: i32, flip: &str) -> Self {
         let turns = rotate_deg.rem_euclid(360) / 90;
         (0..turns).fold(self, |rect, _| rect.quarter_turn()).flipped(flip)
     }
 
-    /// Keeps the crop on the same part of the picture when the video is turned or flipped again.
     pub fn reoriented(self, from: (i32, &str), to: (i32, &str)) -> Self {
         let back = (360 - from.0.rem_euclid(360)) % 360;
         self.flipped(from.1).oriented(back, "none").oriented(to.0, to.1)
@@ -226,26 +222,26 @@ pub const CLIP_COLOR_PRESETS: &[ClipColorPreset] = &[
 ];
 
 pub const CLIP_PALETTE: &[&str] = &[
-    "#0ea5e9", // Sky Blue
-    "#f43f5e", // Coral
-    "#14b8a6", // Teal
-    "#f59e0b", // Amber
-    "#8b5cf6", // Violet
-    "#10b981", // Emerald
-    "#ec4899", // Pink
-    "#06b6d4", // Cyan
-    "#f97316", // Orange
-    "#6366f1", // Indigo
-    "#84cc16", // Lime
-    "#e11d48", // Crimson
-    "#3b82f6", // Royal Blue
-    "#eab308", // Marigold
-    "#d946ef", // Fuchsia
-    "#2dd4bf", // Mint
-    "#fb923c", // Peach
-    "#818cf8", // Periwinkle
-    "#059669", // Jade
-    "#a855f7", // Plum
+    "#0ea5e9",
+    "#f43f5e",
+    "#14b8a6",
+    "#f59e0b",
+    "#8b5cf6",
+    "#10b981",
+    "#ec4899",
+    "#06b6d4",
+    "#f97316",
+    "#6366f1",
+    "#84cc16",
+    "#e11d48",
+    "#3b82f6",
+    "#eab308",
+    "#d946ef",
+    "#2dd4bf",
+    "#fb923c",
+    "#818cf8",
+    "#059669",
+    "#a855f7",
 ];
 
 pub fn get_clip_color(index: usize) -> &'static str {
@@ -334,9 +330,6 @@ pub fn compute_timeline_clip_positions(
         .collect()
 }
 
-/// Parts of the video no clip covers, as (start, end) in seconds snapped to frames. A clip's end
-/// is exclusive, so a gap after a clip starts on the frame after its last frame and a gap before a
-/// clip ends on the frame before its first frame.
 pub fn uncovered_ranges(segments: &[Segment], duration: f64, fps: f64) -> Vec<(f64, f64)> {
     let frame = 1.0 / fps.max(1.0);
     let half = frame * 0.5;
@@ -372,13 +365,10 @@ pub fn uncovered_ranges(segments: &[Segment], duration: f64, fps: f64) -> Vec<(f
         .collect()
 }
 
-/// True when clips already cover the whole video, so a new clip would only overlap them.
 pub fn segments_cover_full_video(segments: &[Segment], duration: f64, fps: f64) -> bool {
     uncovered_ranges(segments, duration, fps).is_empty()
 }
 
-/// Range for a newly added clip: the uncovered part right after the active clip (or the last
-/// clip), otherwise the first uncovered part of the video. None when nothing is uncovered.
 pub fn compute_new_segment_range(
     segments: &[Segment],
     active_segment_id: Option<&str>,
@@ -552,13 +542,10 @@ pub struct ExportSettings {
     pub color_grade: ColorGradeSettings,
     #[serde(default, alias = "audioChannelRepair")]
     pub audio_channel_repair: Option<String>,
-    /// Optional audio fade-in/fade-out at each clip edge in milliseconds (0 = off, e.g. 25 / 500 / 1000).
     #[serde(default, alias = "audioFadeMs")]
     pub audio_fade_ms: u32,
-    /// When exporting separate files, use each clip's name from the Cut List in its filename.
     #[serde(default, alias = "useClipNames")]
     pub use_clip_names: bool,
-    /// When exporting separate files, save them into a `<video>_clips` subfolder.
     #[serde(default, alias = "separateInSubfolder")]
     pub separate_in_subfolder: bool,
 }
@@ -620,7 +607,7 @@ pub struct Preset {
 pub struct CutJob {
     pub id: String,
     pub name: String,
-    pub status: String, // "queued", "running", "completed", "failed", "cancelled"
+    pub status: String,
     pub progress: f64,
     #[serde(default)]
     pub error: Option<String>,
@@ -664,7 +651,7 @@ pub struct AudioChannelAnalysis {
     #[serde(default, rename = "channelCount", alias = "channel_count")]
     pub channel_count: u32,
     #[serde(default)]
-    pub status: String, // "stereo" | "left_only" | "right_only" | "alternating" | "mono" | "silent" | "no_audio"
+    pub status: String,
     #[serde(default, rename = "activeChannel", alias = "active_channel")]
     pub active_channel: Option<String>,
     #[serde(default, rename = "silentChannel", alias = "silent_channel")]
@@ -793,7 +780,6 @@ mod win_shell {
     }
 
     pub unsafe fn activate_hwnd(hwnd: isize) {
-        // SW_RESTORE = 9
         ShowWindow(hwnd, 9);
         BringWindowToTop(hwnd);
         SetForegroundWindow(hwnd);
@@ -801,7 +787,6 @@ mod win_shell {
     }
 }
 
-/// Opens a file in the program the system uses for it (for a video, the default video player).
 pub fn open_with_default_app(path_str: &str) {
     let clean_path = path_str.trim();
     if clean_path.is_empty() {
@@ -822,7 +807,6 @@ pub fn open_with_default_app(path_str: &str) {
     }
 }
 
-/// Opens a web page in the default browser.
 pub fn open_url(url: &str) {
     if !url.starts_with("https://") {
         return;
@@ -837,12 +821,10 @@ pub fn open_url(url: &str) {
     let _ = std::process::Command::new(program).arg(url).spawn();
 }
 
-/// Opens a page of the guide (the docs folder on GitHub) in the default browser.
 pub fn open_guide_page(page: &str) {
     open_url(&format!("https://github.com/{}/blob/master/docs/{}", crate::updater::UPDATE_REPO, page));
 }
 
-/// The user's video folder, by its usual name on this system.
 pub fn videos_folder_name() -> &'static str {
     if cfg!(target_os = "macos") { "Movies" } else { "Videos" }
 }
@@ -1036,8 +1018,6 @@ pub struct ProjectData {
     pub color_grade: ColorGradeSettings,
     #[serde(rename = "exportSettings", alias = "export_settings", default, skip_serializing_if = "Option::is_none")]
     pub export_settings: Option<serde_json::Value>,
-    /// The project's video was made by appending these files (in order). The joined video lives in
-    /// HybridCut's own folder and is rebuilt from them when it's gone.
     #[serde(rename = "appendSources", alias = "append_sources", default, skip_serializing_if = "Option::is_none")]
     pub append_sources: Option<Vec<String>>,
 }
@@ -1316,11 +1296,8 @@ pub fn save_presets(presets: &[Preset]) {
     }
 }
 
-pub const DEFAULT_ACCENT: &str = "#A6FF12"; // HybridCut logo green
+pub const DEFAULT_ACCENT: &str = "#A6FF12";
 
-/// Accent colors must stay visible on the dark interface. A color with less than 3:1 contrast
-/// against the dark background (#18191d) is brightened (same hue) until it reaches 3:1.
-/// Invalid input is returned unchanged.
 pub fn ensure_visible_accent(hex: &str) -> String {
     let h = hex.trim();
     if h.len() != 7 || !h.starts_with('#') {
@@ -1346,7 +1323,6 @@ pub fn ensure_visible_accent(hex: &str) -> String {
         return hex.to_string();
     }
 
-    // RGB -> HSL
     let (r, g, b) = rgb;
     let max = r.max(g).max(b);
     let min = r.min(g).min(b);
@@ -1447,31 +1423,22 @@ pub struct AppSettings {
     pub shortcut_preset: String,
     #[serde(default, alias = "customFfmpegPath")]
     pub custom_ffmpeg_path: String,
-    /// Languages someone added in Combine Tracks.
     #[serde(default, alias = "ownLanguages")]
     pub own_languages: Vec<String>,
     #[serde(default, alias = "customFfprobePath")]
     pub custom_ffprobe_path: String,
-    /// Snapshot file format: "png" or "jpg".
     #[serde(default = "default_snapshot_format", alias = "snapshotFormat")]
     pub snapshot_format: String,
-    /// JPEG snapshot quality in percent (50-100).
     #[serde(default = "default_snapshot_quality", alias = "snapshotJpegQuality")]
     pub snapshot_jpeg_quality: u32,
-    /// Exported files get the source file's modified date instead of the export time.
     #[serde(default, alias = "keepSourceFileDate")]
     pub keep_source_file_date: bool,
-    /// Ask before closing HybridCut when the project has unsaved changes.
     #[serde(default = "default_true", alias = "confirmCloseUnsaved")]
     pub confirm_close_unsaved: bool,
-    /// Embedded chapters on open: "ask", "always" (import as clips) or "never".
     #[serde(default = "default_chapter_import", alias = "chapterImport")]
     pub chapter_import: String,
-    /// Download new versions in the background and install them on the next start, without asking.
     #[serde(default, alias = "autoUpdate")]
     pub auto_update: bool,
-    /// HEVC (H.265) in MP4/MOV plays with the system's (hardware) decoder. Off: through FFmpeg,
-    /// like MKV files (for PCs without HEVC support or with a faulty driver).
     #[serde(default = "default_true", alias = "hevcSystemDecoder")]
     pub hevc_system_decoder: bool,
 }
@@ -1488,26 +1455,22 @@ fn default_chapter_import() -> String {
 
 static UNSAVED_CHANGES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Mirrors the editor's unsaved-changes flag for the close prompt.
 pub fn set_unsaved_changes(unsaved: bool) {
     UNSAVED_CHANGES.store(unsaved, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// The Windows warning sound (the one native warning dialogs play), for in-app confirm boxes.
 pub fn play_warning_sound() {
     #[cfg(windows)]
     {
         extern "system" {
             fn MessageBeep(u_type: u32) -> i32;
         }
-        // MB_ICONEXCLAMATION
         unsafe {
             MessageBeep(0x30);
         }
     }
 }
 
-/// True while the open project has unsaved changes.
 pub fn has_unsaved_changes() -> bool {
     UNSAVED_CHANGES.load(std::sync::atomic::Ordering::Relaxed)
 }
@@ -1517,10 +1480,6 @@ fn same_media_path(a: &str, b: &str) -> bool {
     norm(a) == norm(b)
 }
 
-/// The project file of a video, used by autosave: named after the video (`clip.mp4` -> `clip.hcut`),
-/// next to it or in the custom project folder from Settings. If that name already holds another
-/// video's project, "clip (2).hcut" and so on are used. Returns the path and, when the file exists
-/// and belongs to this video, its contents.
 pub fn find_project_file(media_path: &str, settings: &AppSettings) -> Option<(std::path::PathBuf, Option<ProjectData>)> {
     let media = std::path::Path::new(media_path);
     let stem = media.file_stem()?.to_string_lossy().to_string();
@@ -1547,7 +1506,6 @@ pub fn find_project_file(media_path: &str, settings: &AppSettings) -> Option<(st
     None
 }
 
-/// True when closing must be confirmed first: unsaved project changes and the setting is on.
 pub fn needs_close_confirm() -> bool {
     UNSAVED_CHANGES.load(std::sync::atomic::Ordering::Relaxed) && load_settings().confirm_close_unsaved
 }
@@ -1725,7 +1683,6 @@ mod tests {
         assert!(serialized_str.contains("\"activeSegmentId\":\"s1\""));
         assert!(serialized_str.contains("\"outputContainer\":\"mp4\""));
 
-        // Verify deserializing the output restores current_time identically
         let mut read_back: ProjectData = serde_json::from_str(&serialized_str).expect("Readback failed");
         read_back.normalize();
         assert!((read_back.current_time - 18.75).abs() < 1e-6);
@@ -1770,7 +1727,6 @@ mod tests {
         let seg1 = Segment::new("seg-1", "Clip 1", 10.0, 25.0, "#14b8a6");
         let segments = vec![seg1];
 
-        // Cut made with out point at 25.0s, video duration 100.0s, 30fps
         let (start, end) = compute_new_segment_range(
             &segments,
             Some("seg-1"),
@@ -1779,7 +1735,6 @@ mod tests {
             30.0,
         ).unwrap();
 
-        // Should select from after out frame (25.0s) till end of video (100.0s)
         assert!((start - 25.0).abs() < 1e-4, "Start should be 25.0, got {}", start);
         assert!((end - 100.0).abs() < 1e-4, "End should be 100.0, got {}", end);
     }
@@ -1790,7 +1745,6 @@ mod tests {
         let seg2 = Segment::new("seg-2", "Clip 2", 20.0, 35.0, "#3b82f6");
         let segments = vec![seg1, seg2];
 
-        // Active cut is Clip 2 (out frame 35.0s), video duration 80.0s
         let (start, end) = compute_new_segment_range(
             &segments,
             Some("seg-2"),
@@ -1812,7 +1766,6 @@ mod tests {
 
     #[test]
     fn test_compute_new_segment_range_fills_before_clip() {
-        // Clip in the middle; the part after it is already a clip: fill from frame 1 to its start.
         let seg1 = Segment::new("seg-1", "Clip 1", 30.0, 40.0, "#14b8a6");
         let seg2 = Segment::new("seg-2", "Clip 2", 40.0, 60.0, "#3b82f6");
         let segments = vec![seg1, seg2];
@@ -1823,7 +1776,6 @@ mod tests {
 
     #[test]
     fn test_compute_new_segment_range_gap_between_clips() {
-        // Clip at the beginning and one in the middle reaching the end: fill the gap between them.
         let seg1 = Segment::new("seg-1", "Clip 1", 0.0, 10.0, "#14b8a6");
         let seg2 = Segment::new("seg-2", "Clip 2", 25.0, 60.0, "#3b82f6");
         let segments = vec![seg1, seg2];

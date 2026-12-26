@@ -4,7 +4,6 @@
 .w-4\.5{width:1.125rem}
 .h-4\.5{height:1.125rem}
 
-/* Checkbox: an outline when off, the accent color with a tick when on. */
 :where(input[type="checkbox"]:not(.sr-only)) {
   width: 14px;
   height: 14px;
@@ -37,7 +36,6 @@ html.light input[type="checkbox"]:not(.sr-only):checked {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='20 6 9 17 4 12'/%3E%3C/svg%3E");
 }
 
-/* ── Select dropdown: modern base-select with blue hover & selection ── */
 select, ::picker(select) {
   appearance: base-select;
 }
@@ -68,7 +66,6 @@ select, ::picker(select) {
   background: #52525b;
 }
 
-/* In the main tool window (video player controls at the bottom), dropdowns open upwards */
 .main-tool-select::picker(select),
 .main-tool-controls select::picker(select) {
   position-area: block-start span-inline-end !important;
@@ -91,7 +88,6 @@ select option:checked {
   color: #ffffff !important;
 }
 
-/* Recent Projects Hover Flyout */
 .group-recent {
   position: relative;
 }
@@ -149,8 +145,6 @@ html.light .group-recent:hover > button.group-recent-btn {
 }
 
 
-/* Light mode: colors made for the dark theme, adjusted for the gray light theme.
-   Every rule starts with html.light, so dark mode is not affected. */
 html.light .hover\:text-teal-200:hover,
 html.light .hover\:text-teal-100:hover,
 html.light .group:hover .group-hover\:text-teal-100 {
@@ -175,7 +169,6 @@ html.light .hover\:text-rose-300:hover,
 html.light .hover\:text-rose-400:hover {
   color: #be123c !important;
 }
-/* Light mode: keep crisp white text on solid crimson hover menu rows (e.g. Remove Clips, Clear All Clips, Close Video, Exit, Clear Recent). */
 html.light .hover\:bg-rose-600.hover\:text-white:hover,
 html.light .hover\:bg-rose-600:hover,
 html.light .hover\:bg-red-600.hover\:text-white:hover,
@@ -312,7 +305,6 @@ html.light .border-teal-500\/40 .text-white {
   color: #0f172a !important;
 }
 
-/* Light mode, second pass: group hovers, scrollbars, and parts styled inline. */
 html.light {
   --hc-card-bg: #dee1e6;
   --hc-row-sel: #c5c9d0;
@@ -352,7 +344,6 @@ html.light ::picker(select)::-webkit-scrollbar-thumb {
 html.light ::picker(select)::-webkit-scrollbar-thumb:hover {
   background-color: #8f95a0 !important;
 }
-/* Audio sync preview: controls under the video */
 html.light #hc-sync-ui #hc-ct {
   color: #0f172a !important;
 }
@@ -381,7 +372,6 @@ html.light #hc-sync-ui div[style*="border-top"] {
   border-top-color: #aeb3bc !important;
 }
 
-/* Light mode switches: accent color when on (the gray track rule above uses !important), and a thin dark outline on the track and knob. */
 html.light .peer:checked~.peer-checked\:bg-\[\#a4cb1a\] {
   background-color: rgba(var(--accent-500-rgb), .85) !important;
 }
@@ -392,19 +382,16 @@ html.light .peer-checked\:bg-\[\#a4cb1a\]::after {
   border-color: rgba(15, 23, 42, .35) !important;
 }
 
-/* Light mode: readable red for the export failure line in the export panel footer. */
 html.light .hc-export-fail {
   color: #be123c !important;
 }
 
-/* Light mode waveform: no "screen" blend (it washes the blue out to white on a light background), solid blue on a gray track. */
 html.light .hc-waveform {
   mix-blend-mode: normal !important;
   opacity: 1 !important;
   background-color: #c9cdd4 !important;
 }
 
-/* Global themed right-click context menu for text/number inputs and selected text */
 #hc-input-ctx-menu {
   position: fixed;
   z-index: 2147483647;
@@ -475,8 +462,6 @@ html.light #hc-input-ctx-menu .hc-ctx-sep {
   background-color: #c5c9d0;
 }
 
-/* Timeline clip segments: bright palette in dark mode, darker rich shades in light mode.
-   No stroke, no outer glow, no text shadows on clip numbers. */
 .hc-timeline-seg {
   --seg-tone: var(--seg-color);
   background-color: color-mix(in srgb, var(--seg-tone) 28%, transparent);
@@ -516,7 +501,6 @@ html.light .hc-timeline-seg.is-active .hc-seg-num {
   opacity: 1;
 }
 
-/* Cut List cards & color swatches: use dark shades of the clip palette in light mode */
 .hc-clip-card {
   --clip-tone: var(--clip-color);
   border-color: color-mix(in srgb, var(--clip-tone) 26%, transparent);
@@ -559,7 +543,6 @@ html.light .hc-clip-swatch {
   background-color: color-mix(in srgb, var(--swatch-color) 62%, #000000);
 }
 
-/* Clip card being dragged: dashed accent outline (after the card rules above, so it wins). */
 .hc-clip-card.is-dragging,
 html.light .hc-clip-card.is-dragging {
   border-style: dashed;

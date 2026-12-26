@@ -56,7 +56,6 @@ pub fn ToolProgressBar(
             div { class: "w-full h-3 bg-zinc-800 rounded-full overflow-hidden",
                 div {
                     class: "h-full rounded-full bg-teal-500",
-                    // Short and even, so the bar keeps up with many updates per second.
                     style: "width: {clamped}%; transition: width 100ms linear;",
                 }
             }
@@ -145,7 +144,6 @@ pub fn NumberStepper(
     }
 }
 
-/// One line: what it is on the left, the control on the right.
 #[component]
 pub fn Row(label: String, #[props(default)] hint: String, children: Element) -> Element {
     rsx! {
@@ -161,12 +159,10 @@ pub fn Row(label: String, #[props(default)] hint: String, children: Element) -> 
     }
 }
 
-/// The choices of a `Choice`, as (value, label).
 pub fn options(list: &[(&str, &str)]) -> Vec<(String, String)> {
     list.iter().map(|(value, label)| (value.to_string(), label.to_string())).collect()
 }
 
-/// Slider with its value next to it.
 #[component]
 pub fn Slider(value: f64, min: f64, max: f64, step: f64, text: String, on_change: EventHandler<f64>) -> Element {
     rsx! {

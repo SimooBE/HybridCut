@@ -41,7 +41,6 @@ echo ============================================
 echo   2 of 2: HybridCut for ARM PCs (arm64)
 echo ============================================
 
-rem An older ARM zip must never be mistaken for this version.
 if exist "HybridCut-windows-arm64.zip" del /q "HybridCut-windows-arm64.zip"
 
 if not exist "resources-arm64\ffmpeg.exe" (
@@ -59,7 +58,6 @@ if not defined VSARM (
     goto done
 )
 
-rem One of the libraries needs clang when building for ARM.
 if exist "%ProgramFiles%\LLVM\bin\clang.exe" set "PATH=%PATH%;%ProgramFiles%\LLVM\bin"
 where clang >nul 2>&1
 if errorlevel 1 (

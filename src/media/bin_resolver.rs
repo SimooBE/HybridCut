@@ -40,7 +40,6 @@ pub fn resolve_binary(name: &str) -> PathBuf {
         name.to_string()
     };
 
-    // 0. Check custom path override if set
     let custom_str = if name.starts_with("ffmpeg") {
         get_custom_ffmpeg_path()
     } else if name.starts_with("ffprobe") {
@@ -69,7 +68,6 @@ pub fn resolve_binary(name: &str) -> PathBuf {
         }
     }
 
-    // If ffprobe was requested without explicit override, also check in custom ffmpeg folder
     if name.starts_with("ffprobe") {
         if let Some(custom_ffmpeg) = get_custom_ffmpeg_path() {
             let trimmed = custom_ffmpeg.trim();
@@ -92,19 +90,16 @@ pub fn resolve_binary(name: &str) -> PathBuf {
         }
     }
 
-    // 1. Direct in resources/
     let p1 = PathBuf::from("resources").join(&filename);
     if p1.exists() {
         return p1.canonicalize().unwrap_or(p1);
     }
 
-    // 2. In ../resources/ (if running from a subdirectory)
     let p2 = PathBuf::from("../resources").join(&filename);
     if p2.exists() {
         return p2.canonicalize().unwrap_or(p2);
     }
 
-    // 3. Next to current executable or in exe/resources/ or project root
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             let p3 = dir.join("resources").join(&filename);
@@ -115,7 +110,6 @@ pub fn resolve_binary(name: &str) -> PathBuf {
             if p4.exists() {
                 return p4.canonicalize().unwrap_or(p4);
             }
-            // In target/debug/ or target/release/ -> check project root resources
             if let Some(target) = dir.parent() {
                 if let Some(root) = target.parent() {
                     let p5 = root.join("resources").join(&filename);
@@ -127,7 +121,6 @@ pub fn resolve_binary(name: &str) -> PathBuf {
         }
     }
 
-    // 4. Default to system PATH
     PathBuf::from(&filename)
 }
 
@@ -139,12 +132,11 @@ pub fn detect_binaries() -> FfmpegDetectionResult {
     let mut version = "Unknown".to_string();
     let mut has_ffprobe = false;
 
-    // Test ffmpeg -version
     let mut cmd = std::process::Command::new(&ffmpeg_bin);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        cmd.creation_flags(0x08000000);
     }
     cmd.arg("-version");
     if let Ok(output) = cmd.output() {
@@ -162,12 +154,11 @@ pub fn detect_binaries() -> FfmpegDetectionResult {
         }
     }
 
-    // Test ffprobe -version
     let mut cmd_probe = std::process::Command::new(&ffprobe_bin);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd_probe.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        cmd_probe.creation_flags(0x08000000);
     }
     cmd_probe.arg("-version");
     if let Ok(output) = cmd_probe.output() {

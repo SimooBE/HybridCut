@@ -176,7 +176,6 @@ pub fn OpenUrlModal(
             let (res_tx, mut res_rx) =
                 tokio::sync::mpsc::unbounded_channel::<Result<crate::media::downloader::DownloadResult, String>>();
 
-            // Spawn listener for live progress updates
             spawn(async move {
                 while let Some(p) = prog_rx.recv().await {
                     crate::media::taskbar::set_standalone_progress(p.progress / 100.0);
@@ -184,7 +183,6 @@ pub fn OpenUrlModal(
                 }
             });
 
-            // Spawn listener for download completion result
             let on_submit = on_submit.clone();
             spawn(async move {
                 if let Some(res) = res_rx.recv().await {
@@ -202,7 +200,6 @@ pub fn OpenUrlModal(
                 }
             });
 
-            // Run download asynchronously on Tokio thread pool
             tokio::spawn(async move {
                 let res = download_stream(&url, &out_file, move |p| {
                     let _ = prog_tx.send(p);

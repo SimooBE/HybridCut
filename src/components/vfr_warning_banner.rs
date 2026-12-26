@@ -8,7 +8,6 @@ pub struct VfrWarningBannerProps {
     pub on_dismiss: EventHandler<()>,
 }
 
-/// Variable Frame Rate warning banner toast notification.
 #[component]
 pub fn VfrWarningBanner(props: VfrWarningBannerProps) -> Element {
     if !props.is_vfr {

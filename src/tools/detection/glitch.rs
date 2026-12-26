@@ -9,7 +9,7 @@ use crate::time_utils::format_time;
 #[derive(Clone, PartialEq)]
 pub struct GlitchItem {
     pub id: String,
-    pub glitch_type: String, // "black" or "freeze"
+    pub glitch_type: String,
     pub start: f64,
     pub end: f64,
     pub duration: f64,
@@ -19,7 +19,7 @@ pub struct GlitchItem {
 pub fn BlackFreezeDetectModal(
     video_path: String,
     video_duration: f64,
-    on_apply: EventHandler<Vec<Segment>>, // the clips that replace the current ones
+    on_apply: EventHandler<Vec<Segment>>,
     on_close: EventHandler<()>,
 ) -> Element {
     let mut detect_black     = use_signal(|| true);
@@ -36,10 +36,8 @@ pub fn BlackFreezeDetectModal(
     let mut scan_error     = use_signal(|| None::<String>);
     let mut applied_notice = use_signal(|| None::<String>);
 
-    // Selection state (all selected by default after scan)
     let mut selected_ids   = use_signal(|| Vec::<String>::new());
 
-    // Apply mode: "invert" = remove defects (keep clean), "extract" = keep only defects
     let mut apply_mode = use_signal(|| "invert".to_string());
 
 
@@ -202,7 +200,6 @@ pub fn BlackFreezeDetectModal(
         let clip_colors = ["#f43f5e", "#f97316", "#eab308", "#22c55e", "#14b8a6", "#3b82f6", "#a855f7"];
 
         if mode == "extract" {
-            // Keep only the detected defect regions
             let segs: Vec<Segment> = selected.iter().enumerate().map(|(i, item)| {
                 Segment::new(
                     &format!("seg-defect-{}", i),
@@ -216,7 +213,6 @@ pub fn BlackFreezeDetectModal(
             on_apply.call(segs);
             applied_notice.set(Some(format!("Your clips are now the {} detected scene(s).", count)));
         } else {
-            // Invert: create clean clips between detected defects
             let mut gaps: Vec<(f64, f64)> = Vec::new();
             for item in &selected {
                 if let Some(last) = gaps.last_mut() {

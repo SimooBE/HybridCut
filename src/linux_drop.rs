@@ -1,12 +1,8 @@
-//! Files dropped on the window, on Linux. WebKitGTK tells the page that something was dropped but
-//! hides which file it was, so the paths are read from GTK, which receives them as well.
-
 use gtk::prelude::*;
 use std::sync::Mutex;
 
 static DRAGGED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-/// Call once, when the window exists.
 pub fn watch_dragged_files() {
     use dioxus::desktop::wry::WebViewExtUnix;
     let window = dioxus::desktop::window();
@@ -20,12 +16,10 @@ pub fn watch_dragged_files() {
     });
 }
 
-/// The files of the drop that just happened.
 pub fn take_dropped_files() -> Vec<String> {
     DRAGGED.lock().map(|mut d| std::mem::take(&mut *d)).unwrap_or_default()
 }
 
-/// "file:///home/me/My%20video.mp4" -> "/home/me/My video.mp4". Only files on this computer.
 fn path_from_uri(uri: &str) -> Option<String> {
     let rest = uri.trim().strip_prefix("file://")?;
     let path = &rest[rest.find('/')?..];

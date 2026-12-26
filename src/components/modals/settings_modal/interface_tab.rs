@@ -93,7 +93,6 @@ pub fn InterfaceTab(
                                 }
                             },
                             onblur: move |_| {
-                                // Show the color actually applied (invalid or too-dark input is replaced).
                                 custom_hex.set(accent_color_blur.clone());
                             },
                             class: "w-28 bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-xs text-zinc-200 tabular-nums focus:outline-none focus:border-teal-500",

@@ -16,7 +16,6 @@ use crate::tools::extract_tracks::probe;
 use crate::tools::gif::delete_soon;
 use crate::tools::modal::{options, Row, ToolProgressBar};
 
-/// The file with the new audio.
 #[derive(Clone, Debug, PartialEq)]
 struct NewAudio {
     path: String,
@@ -24,7 +23,6 @@ struct NewAudio {
     duration: f64,
 }
 
-/// Reads the audio of a file. A video file is fine too.
 fn read_audio(path: &str) -> Option<NewAudio> {
     let json = probe(path)?;
     let stream = json["streams"].as_array()?.iter().find(|s| s["codec_type"] == "audio")?;
@@ -36,7 +34,6 @@ fn read_audio(path: &str) -> Option<NewAudio> {
     })
 }
 
-/// Encoder, bitrate and name for audio that this kind of video file can't hold. None: it fits as it is.
 fn encoder_for(video_ext: &str, codec: &str) -> Option<(&'static str, &'static str, &'static str)> {
     const AAC: (&str, &str, &str) = ("aac", "256k", "AAC");
     const MP3: (&str, &str, &str) = ("libmp3lame", "256k", "MP3");
@@ -50,13 +47,11 @@ fn encoder_for(video_ext: &str, codec: &str) -> Option<(&'static str, &'static s
         "flv" => (&["aac", "mp3"], MP3),
         "wmv" | "asf" => (&["wmav2", "mp3"], ("wmav2", "256k", "WMA")),
         "mpg" | "mpeg" | "vob" => (&["mp2", "ac3"], ("mp2", "256k", "MP2")),
-        // MKV holds nearly everything.
         _ => (&[], AAC),
     };
     if fits.is_empty() || fits.contains(&codec) { None } else { Some(encoder) }
 }
 
-/// Files that store when each part of the audio starts. In the others a delay has to be silence.
 fn stores_start(video_ext: &str) -> bool {
     matches!(video_ext, "mp4" | "m4v" | "mov" | "mkv" | "webm" | "ts" | "m2ts" | "mts")
 }
@@ -65,11 +60,9 @@ struct Job {
     video: String,
     video_ext: String,
     duration: f64,
-    /// Audio tracks the video has.
     tracks: usize,
     audio: NewAudio,
     replace: bool,
-    /// Seconds. Minus: the new audio starts earlier.
     delay: f64,
     out_file: PathBuf,
 }
@@ -82,7 +75,6 @@ fn build_args(job: &Job) -> Vec<String> {
     let mut encoder = encoder_for(&job.video_ext, &job.audio.codec);
     let mut silence = None;
     if job.delay < 0.0 {
-        // Leaves out the start of the audio. Moving it before 0 would make the video start later.
         args.extend(["-ss".to_string(), format!("{:.3}", -job.delay)]);
     } else if job.delay > 0.0 {
         if stores_start(&job.video_ext) {
@@ -95,7 +87,6 @@ fn build_args(job: &Job) -> Vec<String> {
     args.extend(["-i".to_string(), job.audio.path.clone()]);
 
     let map = |args: &mut Vec<String>, what: &str| args.extend(["-map".to_string(), what.to_string()]);
-    // MKV files keep a cover as an attached file, the others as a picture track.
     let is_mkv = matches!(job.video_ext.as_str(), "mkv" | "webm");
     map(&mut args, if is_mkv { "0:V" } else { "0:v" });
     let mut number = 0;
@@ -115,10 +106,8 @@ fn build_args(job: &Job) -> Vec<String> {
     if let Some(filter) = silence {
         args.extend([format!("-filter:a:{}", number), filter]);
     }
-    // Players start with the original audio when it stays.
     let is_default = if number == 0 { "default" } else { "0" };
     args.extend([format!("-disposition:a:{}", number), is_default.to_string()]);
-    // The file ends with the video, also when the new audio is longer.
     if job.duration > 0.0 {
         args.extend(["-t".to_string(), format!("{:.6}", job.duration)]);
     } else {
@@ -128,7 +117,6 @@ fn build_args(job: &Job) -> Vec<String> {
     args
 }
 
-/// Makes the video. Ok(false): cancelled.
 async fn make_video(
     job: Job,
     cancelled: Arc<AtomicBool>,
@@ -234,7 +222,6 @@ pub fn AudioTrackModal(video: VideoMetadata, on_close: EventHandler<()>) -> Elem
     let delay_value = delay.read().trim().replace(',', ".").parse::<f64>().ok().filter(|d| d.is_finite());
     let replace = tracks == 0 || *mode.read() == "replace";
 
-    // What the new audio needs, before anything is made.
     let mut notes: Vec<String> = Vec::new();
     if let (Some(new), Some(delay)) = (audio.read().as_ref(), delay_value) {
         if let Some((_, _, codec)) = encoder_for(&video_ext, &new.codec) {
@@ -468,7 +455,6 @@ mod tests {
     fn delay_works_in_every_file_type() {
         assert!(args("in.mp4", "mp3", true, 0.25).contains("-i in.mp4 -itsoffset 0.250 -i new.x"));
         assert!(args("in.mkv", "mp3", true, -0.5).contains("-i in.mkv -ss 0.500 -i new.x"));
-        // AVI can't store it: real silence, so the audio has to be encoded.
         let avi = args("in.avi", "mp3", true, 0.5);
         assert!(avi.contains("-c:a:0 libmp3lame") && avi.contains("-filter:a:0 adelay=500:all=1"), "{avi}");
         assert!(!avi.contains("itsoffset"));

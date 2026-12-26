@@ -5,8 +5,6 @@ use tokio::process::Command;
 
 use crate::state::VideoMetadata;
 
-/// Why the synced copy could not be saved, for the user: what happened, what to do about it, and
-/// FFmpeg's text, only for errors HybridCut can't explain itself.
 #[derive(Clone, Debug, PartialEq)]
 struct SyncError {
     title: &'static str,
@@ -80,7 +78,6 @@ pub fn AudioSyncModal(
 
             let ffmpeg = crate::media::cutter::get_ffmpeg_path();
             let mut args = ["-y", "-hide_banner", "-loglevel", "error"].map(String::from).to_vec();
-            // Input 0 is the shifted copy. Subtitles follow the picture; attachments (fonts) are kept.
             if off > 0.0 {
                 args.extend(["-itsoffset".to_string(), format!("{:.3}", off),
                     "-i".to_string(), v_path.clone(), "-i".to_string(), v_path.clone(),
@@ -118,12 +115,10 @@ pub fn AudioSyncModal(
                 }
                 Some(output) => {
                     crate::media::command_log::fail_command(&tracked_id, if output.is_empty() { "FFmpeg failed" } else { &output }, None);
-                    // Don't leave an unfinished file behind.
                     let _ = std::fs::remove_file(&out);
                     sync_error.set(Some(explain_sync_error(&output, p.exists())));
                 }
             }
-            // The result is below the video: scroll to it once it is there.
             let _ = dioxus::document::eval(
                 "setTimeout(() => document.getElementById('hc-sync-result')?.scrollIntoView({ block: 'end', behavior: 'smooth' }), 100);",
             );
@@ -164,7 +159,6 @@ pub fn AudioSyncModal(
     };
     let in_str = input_str.read().clone();
 
-    // Build the video player HTML (entire player block as dangerous_inner_html)
     let vsrc = video_path.replace('\\', "/");
     let off_s = off_val / 1000.0;
     let dur   = if video_duration > 0.0 { video_duration } else { 100.0 };
@@ -172,11 +166,9 @@ pub fn AudioSyncModal(
 
     let player_html = format!(r##"
 <div id="hc-sync-ui" style="display:flex;flex-direction:column;gap:12px;">
-  <!-- hidden audio source with offset applied -->
   <video id="hc-sync-audio" src="file:///{vsrc}" preload="auto"
     style="position:fixed;top:-9999px;left:-9999px;width:1px;height:1px;"></video>
 
-  <!-- muted video player -->
   <div style="position:relative;aspect-ratio:16/9;background:#000;border-radius:8px;overflow:hidden;border:1px solid #3f3f46;">
     <video id="hc-sync-video" src="file:///{vsrc}" muted preload="auto"
       style="width:100%;height:100%;object-fit:contain;"
@@ -191,7 +183,6 @@ pub fn AudioSyncModal(
       }})();">
     </video>
 
-    <!-- center play overlay (shown when paused) -->
     <div id="hc-overlay" onclick="hcTogglePlay()"
       style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;cursor:pointer;background:rgba(0,0,0,0.05);">
       <div id="hc-overlay-circle" style="width:56px;height:56px;border-radius:50%;background:rgb(var(--accent-500-rgb));display:flex;align-items:center;justify-content:center;box-shadow:0 4px 16px rgba(0,0,0,0.4);">
@@ -199,14 +190,12 @@ pub fn AudioSyncModal(
       </div>
     </div>
 
-    <!-- sync badge overlay -->
     <div style="position:absolute;top:10px;left:10px;padding:4px 10px;background:rgba(0,0,0,0.75);backdrop-filter:blur(4px);border-radius:4px;border:1px solid rgba(63,63,70,0.6);font-family:monospace;font-size:11px;color:#d4d4d8;display:flex;align-items:center;gap:6px;pointer-events:none;">
       <span id="hc-dot" style="width:8px;height:8px;border-radius:50%;background:#71717a;display:inline-block;"></span>
       <span>Offset: {badge_disp}s</span>
     </div>
   </div>
 
-  <!-- timeline scrubber -->
   <div style="display:flex;flex-direction:column;gap:4px;">
     <div style="display:flex;justify-content:space-between;font-family:monospace;font-size:11px;color:#a1a1aa;">
       <span id="hc-ct" style="color:#e4e4e7;">00:00:00.000</span>
@@ -217,42 +206,35 @@ pub fn AudioSyncModal(
       style="width:100%;height:6px;background:#27272a;border-radius:3px;appearance:none;cursor:pointer;accent-color:rgb(var(--accent-500-rgb));">
   </div>
 
-  <!-- transport controls row -->
   <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding-top:4px;border-top:1px solid rgba(39,39,42,0.8);">
     <div style="display:flex;align-items:center;gap:4px;">
-      <!-- << -5s -->
       <button type="button" onclick="var v=document.getElementById('hc-sync-video');if(v)v.currentTime=Math.max(0,v.currentTime-5);"
         title="Jump back 5 seconds"
         style="padding:6px;color:#a1a1aa;background:none;border:none;cursor:pointer;display:flex;border-radius:4px;" onmouseover="this.style.background='#27272a';this.style.color='#fff';" onmouseout="this.style.background='';this.style.color='#a1a1aa';">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="11 17 6 12 11 7"/><polyline points="18 17 13 12 18 7"/></svg>
       </button>
-      <!-- < -1s -->
       <button type="button" onclick="var v=document.getElementById('hc-sync-video');if(v)v.currentTime=Math.max(0,v.currentTime-1);"
         title="Jump back 1 second"
         style="padding:6px;color:#a1a1aa;background:none;border:none;cursor:pointer;display:flex;border-radius:4px;" onmouseover="this.style.background='#27272a';this.style.color='#fff';" onmouseout="this.style.background='';this.style.color='#a1a1aa';">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
       </button>
 
-      <!-- Play/Pause -->
       <button id="hc-pb" type="button" onclick="hcTogglePlay()"
         style="padding:6px 12px;background:rgb(var(--accent-500-rgb));color:var(--accent-fg,#000);border:none;border-radius:4px;font-size:12px;font-weight:700;display:flex;align-items:center;gap:6px;cursor:pointer;transition:background 0.15s;" onmouseover="this.style.filter='brightness(.88)';" onmouseout="this.style.filter='';">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="black"><polygon points="5 3 19 12 5 21 5 3"/></svg><span>Play</span>
       </button>
 
-      <!-- > +1s -->
       <button type="button" onclick="var v=document.getElementById('hc-sync-video');if(v)v.currentTime=Math.min(v.duration||999,v.currentTime+1);"
         title="Jump forward 1 second"
         style="padding:6px;color:#a1a1aa;background:none;border:none;cursor:pointer;display:flex;border-radius:4px;" onmouseover="this.style.background='#27272a';this.style.color='#fff';" onmouseout="this.style.background='';this.style.color='#a1a1aa';">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
       </button>
-      <!-- >> +5s -->
       <button type="button" onclick="var v=document.getElementById('hc-sync-video');if(v)v.currentTime=Math.min(v.duration||999,v.currentTime+5);"
         title="Jump forward 5 seconds"
         style="padding:6px;color:#a1a1aa;background:none;border:none;cursor:pointer;display:flex;border-radius:4px;" onmouseover="this.style.background='#27272a';this.style.color='#fff';" onmouseout="this.style.background='';this.style.color='#a1a1aa';">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="13 17 18 12 13 7"/><polyline points="6 17 11 12 6 7"/></svg>
       </button>
 
-      <!-- Loop 5s -->
       <button id="hc-loop" type="button" onclick="window._hcLoop=!window._hcLoop;var v=document.getElementById('hc-sync-video');if(window._hcLoop&&v)window._hcLoopStart=v.currentTime;this.style.background=window._hcLoop?'rgba(20,184,166,0.2)':'';this.style.color=window._hcLoop?'rgb(94,234,212)':'#a1a1aa';this.style.border=window._hcLoop?'1px solid rgba(20,184,166,0.4)':'1px solid transparent';"
         style="padding:4px 8px;border-radius:4px;font-size:11px;font-weight:500;color:#a1a1aa;background:none;border:1px solid transparent;cursor:pointer;display:flex;align-items:center;gap:4px;transition:all 0.15s;">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
@@ -260,9 +242,7 @@ pub fn AudioSyncModal(
       </button>
     </div>
 
-    <!-- Volume & Speed -->
     <div style="display:flex;align-items:center;gap:12px;">
-      <!-- Speed -->
       <div style="display:flex;align-items:center;gap:4px;background:#18181b;border:1px solid #27272a;border-radius:4px;padding:2px 6px;">
         <span style="font-size:10px;color:#71717a;font-family:monospace;text-transform:uppercase;">Speed</span>
         <button type="button" id="hc-spd-05" onclick="hcSetSpeed(0.5);"
@@ -272,7 +252,6 @@ pub fn AudioSyncModal(
         <button type="button" id="hc-spd-1" onclick="hcSetSpeed(1.0);"
           style="padding:2px 6px;border-radius:3px;font-size:10px;font-family:monospace;color:rgb(153,246,228);font-weight:bold;background:rgba(20,184,166,0.3);border:none;cursor:pointer;">1x</button>
       </div>
-      <!-- Volume -->
       <div style="display:flex;align-items:center;gap:6px;">
         <button type="button" id="hc-mute" onclick="var a=document.getElementById('hc-sync-audio');if(a){{a.muted=!a.muted;this.innerHTML=a.muted?muteIcon():volIcon();}}"
           style="color:#a1a1aa;background:none;border:none;cursor:pointer;">
@@ -338,7 +317,6 @@ pub fn AudioSyncModal(
     return (h<10?'0':'')+h+':'+(m<10?'0':'')+m+':'+(sec<10?'0':'')+sec+'.'+(ms<100?(ms<10?'00':'0'):'')+ms;
   }}
   window.tcFmt=tcFmt;
-  // Set duration display when video metadata loads
   (function(){{
     var _v=document.getElementById('hc-sync-video');
     if(_v){{_v.addEventListener('loadedmetadata',function(){{var d=document.getElementById('hc-dur');if(d)d.textContent=tcFmt(this.duration||0);}});}}
@@ -558,7 +536,6 @@ pub fn AudioChannelRepairModal(props: AudioChannelRepairModalProps) -> Element {
         })
         .unwrap_or_else(|| "blend_both".to_string());
 
-    // mode: blend_both | left_to_both | right_to_both | none
     let mut repair_mode = use_signal(|| init_mode);
     let mut is_processing = use_signal(|| false);
     let mut is_analyzing = use_signal(|| false);
@@ -577,7 +554,6 @@ pub fn AudioChannelRepairModal(props: AudioChannelRepairModalProps) -> Element {
     let mut right_peak_db = use_signal(|| init_r_db);
     let mut silent_channel = use_signal(|| init_sc);
 
-    // Run channel scan on mount if no initial analysis provided
     let has_initial = props.initial_analysis.is_some();
     let vp_for_scan = video_path.clone();
     let duration_for_scan = props.metadata.as_ref().map(|m| m.duration);
@@ -928,14 +904,10 @@ pub fn LoudnessModal(
             let out = crate::media::cutter::free_output_path_beside(p, &format!("{}_loudnorm", stem), ext);
             let out_str = out.to_string_lossy().to_string();
 
-            // loudnorm outputs 192 kHz; resample back to the source rate.
             let src_rate = src_rate_for_loudnorm;
             let filter = format!("loudnorm=I={:.1}:TP={:.1}:LRA={:.1},aresample={}", i_val, tp_val, lra_val, src_rate);
 
             let ffmpeg = crate::media::cutter::get_ffmpeg_path();
-            // Keep every track (all audio, subtitles, attachments); only the audio is re-encoded.
-            // WebM only accepts Opus/Vorbis audio, so it gets Opus instead of AAC.
-            // Audio-only files keep their own format (an .mp3 must stay MP3).
             let (a_codec, a_bitrate) = match ext.to_ascii_lowercase().as_str() {
                 "webm" | "ogg" | "opus" => ("libopus", "192k"),
                 "mp3" => ("libmp3lame", "256k"),
@@ -951,7 +923,6 @@ pub fn LoudnessModal(
                 "-af".to_string(), filter,
                 "-c:a".to_string(), a_codec.to_string(),
             ];
-            // Lossless codecs (FLAC, WAV) take no bitrate.
             if !a_bitrate.is_empty() {
                 args.extend(["-b:a".to_string(), a_bitrate.to_string()]);
             }

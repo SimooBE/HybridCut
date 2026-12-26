@@ -10,13 +10,10 @@ use crate::state::Segment;
 use crate::time_utils::format_timecode;
 use crate::tools::modal::{Row, Slider, ToolProgressBar};
 
-/// Rows shown in the list. A long recording can have thousands of clips.
 const LIST_ROWS: usize = 300;
 
-/// The loudest point (dB) of one short piece of sound, and when that piece starts.
 type Level = (f64, f32);
 
-/// Pauses where everything is quieter than `below_db` for at least `min_pause` seconds.
 fn find_pauses(levels: &[Level], below_db: f64, min_pause: f64, duration: f64) -> Vec<(f64, f64)> {
     let mut pauses = Vec::new();
     let mut start = None;
@@ -27,7 +24,6 @@ fn find_pauses(levels: &[Level], below_db: f64, min_pause: f64, duration: f64) -
             pauses.push((s, *time));
         }
     }
-    // Silent until the last sound: until the end of the video.
     if let Some(s) = start {
         pauses.push((s, duration));
     }
@@ -35,7 +31,6 @@ fn find_pauses(levels: &[Level], below_db: f64, min_pause: f64, duration: f64) -
     pauses
 }
 
-/// The clips between the pauses, each one `extra` seconds longer on both sides.
 fn clips_between(pauses: &[(f64, f64)], extra: f64, duration: f64) -> Vec<(f64, f64)> {
     let mut parts = Vec::new();
     let mut from = 0.0f64;
@@ -60,8 +55,6 @@ fn clips_between(pauses: &[(f64, f64)], extra: f64, duration: f64) -> Vec<(f64, 
     clips
 }
 
-/// Measures the sound level all along the video, so every setting can be changed afterwards
-/// without a new scan. False: cancelled.
 async fn scan_levels(
     path: String,
     duration: f64,
@@ -71,7 +64,6 @@ async fn scan_levels(
     mut levels: Signal<Vec<Level>>,
 ) -> Result<bool, String> {
     let ffmpeg = crate::media::cutter::get_ffmpeg_path();
-    // 441 samples: about a hundredth of a second.
     let args: Vec<String> = [
         "-hide_banner", "-nostats", "-vn", "-i", &path, "-af",
         "asetnsamples=n=441,astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=Peak_level,ametadata=print:key=lavfi.astats.Overall.Peak_level:file=-:direct=1",
@@ -85,7 +77,7 @@ async fn scan_levels(
     let mut cmd = Command::new(&ffmpeg);
     #[cfg(windows)]
     {
-        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        cmd.creation_flags(0x08000000);
     }
     cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = match cmd.spawn() {
@@ -112,7 +104,6 @@ async fn scan_levels(
         })
     });
 
-    // Two lines for every piece: its time, then its level.
     let mut new_levels: Vec<Level> = Vec::new();
     let mut time = None;
     let mut shown = std::time::Instant::now();
@@ -122,7 +113,6 @@ async fn scan_levels(
             if let Some(t) = number_after(&line, "pts_time:") {
                 time = Some(t);
             } else if let (Some(t), Some((_, db))) = (time.take(), line.split_once("Peak_level=")) {
-                // Complete silence is written as "-inf".
                 new_levels.push((t, db.trim().parse().unwrap_or(f32::NEG_INFINITY)));
                 if shown.elapsed().as_millis() >= 200 {
                     shown = std::time::Instant::now();
@@ -312,7 +302,6 @@ pub fn SilenceDetectModal(
                     } else if let Some(err) = error_msg.read().as_ref() {
                         p { class: "text-xs text-rose-300 select-text", "{err}" }
                     } else if done {
-                        // Always the same height: a slider must not move away while it is dragged.
                         div { class: "border border-zinc-800 rounded-md divide-y divide-zinc-800 overflow-y-auto text-xs tabular-nums", style: "height: 224px;",
                             if pauses.is_empty() {
                                 p { class: "px-4 py-2 text-zinc-400", "No silence found. Move the first slider to the right, or choose a shorter pause." }
@@ -361,7 +350,6 @@ pub fn SilenceDetectModal(
 mod tests {
     use super::*;
 
-    /// Levels every 0.01 s: loud (-10 dB), except in the given parts (-50 dB).
     fn levels(duration: f64, quiet: &[(f64, f64)]) -> Vec<Level> {
         (0..(duration * 100.0) as usize)
             .map(|i| i as f64 / 100.0)
@@ -382,7 +370,6 @@ mod tests {
     fn clips_are_between_the_pauses() {
         assert_eq!(clips_between(&[(5.0, 8.0), (18.0, 20.0)], 0.0, 20.0), [(0.0, 5.0), (8.0, 18.0)]);
         assert_eq!(clips_between(&[(5.0, 8.0)], 0.5, 20.0), [(0.0, 5.5), (7.5, 20.0)]);
-        // The extra time fills a short pause: one clip.
         assert_eq!(clips_between(&[(5.0, 5.6)], 0.5, 20.0), [(0.0, 20.0)]);
         assert!(clips_between(&[(0.0, 20.0)], 0.15, 20.0).is_empty());
     }

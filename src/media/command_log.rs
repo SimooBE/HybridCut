@@ -15,7 +15,7 @@ pub struct FfmpegCommandEntry {
     pub args: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub binary: Option<String>,
-    pub status: String, // "running", "completed", "failed"
+    pub status: String,
     #[serde(rename = "durationMs", skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<u64>,
     #[serde(rename = "startTime", skip_serializing_if = "Option::is_none")]
@@ -28,12 +28,10 @@ pub struct FfmpegCommandEntry {
     pub error: Option<String>,
     #[serde(rename = "outputSummary", skip_serializing_if = "Option::is_none")]
     pub output_summary: Option<String>,
-    /// Commands of one export share a group (see `GroupGuard`), so they can be shown and re-run together.
     #[serde(rename = "groupId", default, skip_serializing_if = "Option::is_none")]
     pub group_id: Option<String>,
     #[serde(rename = "groupLabel", default, skip_serializing_if = "Option::is_none")]
     pub group_label: Option<String>,
-    /// Files HybridCut wrote for this command (e.g. a concat list), so a re-run can write them again.
     #[serde(rename = "helperFiles", default, skip_serializing_if = "Vec::is_empty")]
     pub helper_files: Vec<HelperFile>,
 }
@@ -49,7 +47,6 @@ thread_local! {
     static PENDING_HELPERS: std::cell::RefCell<Vec<HelperFile>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// While alive, commands started on this thread belong to one group (e.g. one export).
 pub struct GroupGuard;
 
 impl GroupGuard {
@@ -67,7 +64,6 @@ impl Drop for GroupGuard {
     }
 }
 
-/// Records a file HybridCut wrote for the next command started on this thread.
 pub fn note_helper_file(path: &Path, content: &str) {
     PENDING_HELPERS.with(|p| {
         p.borrow_mut().push(HelperFile {

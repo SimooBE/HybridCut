@@ -23,7 +23,6 @@ pub struct DownloadResult {
 static ACTIVE_CHILD_PID: std::sync::Mutex<Option<u32>> = std::sync::Mutex::new(None);
 static WAS_CANCELLED: AtomicBool = AtomicBool::new(false);
 
-/// Cancels any currently executing stream download by forcefully terminating the FFmpeg process.
 pub fn cancel_current_download() {
     WAS_CANCELLED.store(true, Ordering::SeqCst);
     if let Ok(mut lock) = ACTIVE_CHILD_PID.lock() {
@@ -32,7 +31,7 @@ pub fn cancel_current_download() {
             {
                 use std::os::windows::process::CommandExt;
                 let mut cmd = std::process::Command::new("taskkill");
-                cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+                cmd.creation_flags(0x08000000);
                 let _ = cmd.args(["/F", "/T", "/PID", &pid.to_string()]).output();
             }
             #[cfg(not(windows))]
@@ -45,7 +44,6 @@ pub fn cancel_current_download() {
     }
 }
 
-/// Cleans raw stream/manifest URL into a user-friendly video title.
 pub fn clean_stream_title(raw_url: &str) -> String {
     let trimmed = raw_url.trim();
     if trimmed.is_empty() {
@@ -135,7 +133,6 @@ pub fn clean_stream_title(raw_url: &str) -> String {
     }
 }
 
-/// Parses "Duration: HH:MM:SS.ss" from FFmpeg output
 pub fn parse_duration_from_text(text: &str) -> Option<f64> {
     let marker = "Duration:";
     let idx = text.find(marker)?;
@@ -146,7 +143,6 @@ pub fn parse_duration_from_text(text: &str) -> Option<f64> {
     parse_hms(time_token)
 }
 
-/// Parses "time=HH:MM:SS.ss" from FFmpeg output
 pub fn parse_time_from_text(text: &str) -> Option<f64> {
     let marker = "time=";
     let idx = text.rfind(marker)?;
@@ -157,7 +153,6 @@ pub fn parse_time_from_text(text: &str) -> Option<f64> {
     parse_hms(time_token)
 }
 
-/// Parses "speed=XX.Xx" from FFmpeg output
 pub fn parse_speed_from_text(text: &str) -> Option<String> {
     let marker = "speed=";
     let idx = text.rfind(marker)?;
@@ -167,7 +162,6 @@ pub fn parse_speed_from_text(text: &str) -> Option<String> {
     Some(token.to_string())
 }
 
-/// Parses "size=   1234KiB" or "size= 2048kB" from FFmpeg output into bytes
 pub fn parse_size_from_text(text: &str) -> Option<u64> {
     let marker = "size=";
     let idx = text.rfind(marker)?;
@@ -208,7 +202,6 @@ fn parse_hms(token: &str) -> Option<f64> {
     }
 }
 
-/// Translates FFmpeg stderr messages into user-friendly error explanations
 pub fn categorize_ffmpeg_error(stderr: &str, exit_code: Option<i32>) -> String {
     let lower = stderr.to_lowercase();
     if lower.contains("403 forbidden") || lower.contains("server returned 403") {
@@ -228,7 +221,6 @@ pub fn categorize_ffmpeg_error(stderr: &str, exit_code: Option<i32>) -> String {
     }
 }
 
-/// Downloads a video or HLS/DASH stream to `output_path` using FFmpeg with live progress tracking.
 pub async fn download_stream<F>(
     target_url: &str,
     output_path: &str,
@@ -248,7 +240,7 @@ where
     let mut cmd = tokio::process::Command::new(&ffmpeg_bin);
     #[cfg(windows)]
     {
-        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        cmd.creation_flags(0x08000000);
     }
 
     let args = [
@@ -445,15 +437,12 @@ mod tests {
         let size = parse_size_from_text(sample).expect("Size should be parsed");
         assert_eq!(size, 2048 * 1024);
 
-        // Modern FFmpeg KiB output
         let sample_kib = "frame=  150 fps=0.0 q=-1.0 size=     560KiB time=00:00:06.00 bitrate= 765.0kbits/s speed=61.6x";
         assert_eq!(parse_size_from_text(sample_kib), Some(560 * 1024));
 
-        // FFmpeg final Lsize and MiB output
         let sample_lsize = "frame= 3267 fps=0.0 q=-1.0 Lsize=   45.5MiB time=00:02:11.00 bitrate=2831.0kbits/s speed=6.6x";
         assert_eq!(parse_size_from_text(sample_lsize), Some((45.5 * 1024.0 * 1024.0) as u64));
 
-        // N/A output returns None
         let sample_na = "frame=   10 fps=0.0 q=-1.0 size=       N/A time=00:00:01.00 bitrate=N/A speed=1.0x";
         assert_eq!(parse_size_from_text(sample_na), None);
     }

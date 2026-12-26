@@ -1,5 +1,3 @@
-// HybridCut Crop & Social Reframe Overlay
-// Crop / reframe overlay and magnifier loupe controller
 (function () {
     const cropController = {
         mode: 'original',
@@ -34,15 +32,12 @@
                 overlay.className = 'absolute inset-0 select-none z-30 overflow-hidden';
                 overlay.style.display = 'none';
                 overlay.innerHTML = `
-                    <!-- 4-Quadrant Dimmed Letterbox Masks -->
                     <div id="crop-mask-left" class="absolute bg-black/75 backdrop-blur-[1px] pointer-events-none"></div>
                     <div id="crop-mask-right" class="absolute bg-black/75 backdrop-blur-[1px] pointer-events-none"></div>
                     <div id="crop-mask-top" class="absolute bg-black/75 backdrop-blur-[1px] pointer-events-none"></div>
                     <div id="crop-mask-bottom" class="absolute bg-black/75 backdrop-blur-[1px] pointer-events-none"></div>
 
-                    <!-- Active Crop Box Viewport -->
                     <div id="crop-box" class="absolute border-2 border-teal-400 shadow-[0_0_20px_rgba(20,184,166,0.35)]">
-                        <!-- Rule of Thirds Grid Lines -->
                         <div id="crop-grid-lines" class="absolute inset-0 pointer-events-none opacity-20">
                             <div class="absolute left-1/3 inset-y-0 w-px bg-white"></div>
                             <div class="absolute left-2/3 inset-y-0 w-px bg-white"></div>
@@ -50,20 +45,16 @@
                             <div class="absolute top-2/3 inset-x-0 h-px bg-white"></div>
                         </div>
 
-                        <!-- 4 Draggable Edge Bars (Top, Bottom, Left, Right) -->
                         <div id="crop-edge-bars" class="absolute inset-0 pointer-events-none"></div>
 
-                        <!-- 8 Circular Resize Handles -->
                         <div id="crop-handles" class="absolute inset-0 pointer-events-none"></div>
                     </div>
 
-                    <!-- Magnifier / Zoom Loupe Box -->
                     <div id="crop-magnifier" class="absolute top-4 right-4 z-40 w-44 overflow-hidden rounded-lg border-2 border-teal-400 bg-black shadow-2xl pointer-events-none" style="display: none;">
                         <canvas id="crop-magnifier-canvas" width="176" height="132" class="block h-32 w-44"></canvas>
                         <div id="crop-magnifier-label" class="border-t border-teal-400/60 px-2 py-1 text-center text-[10px] font-medium text-teal-200">Edge detail</div>
                     </div>
 
-                    <!-- Floating Close Button (Top Right) -->
                     <div id="crop-toolbar" class="absolute top-3 right-3 flex items-center bg-zinc-950/85 backdrop-blur-md p-1.5 rounded-xl border border-zinc-700 shadow-xl pointer-events-auto z-30">
                         <button id="crop-btn-exit" type="button" title="Exit Crop" class="p-1 text-zinc-400 hover:text-red-400 hover:bg-zinc-800 rounded-lg transition cursor-pointer">
                             <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -117,7 +108,6 @@
             this.updateLayout();
         },
 
-        // Size of the picture as it is shown, after turning it.
         shownSize() {
             const video = document.getElementById('hybridcut-video');
             const fc = document.getElementById('hybridcut-freeze-canvas');
@@ -182,7 +172,6 @@
                 const drawW = sideways ? shownH : shownW;
                 const drawH = sideways ? shownW : shownH;
                 ctx.save();
-                // Center of the picture, so that the chosen point is in the middle of the magnifier.
                 ctx.translate(
                     Math.round(canvas.width / 2 - magPoint.x * shownW) + shownW / 2,
                     Math.round(canvas.height / 2 - magPoint.y * shownH) + shownH / 2
@@ -195,7 +184,6 @@
                 } catch (e) {}
                 ctx.restore();
             }
-            // Teal crosshair right through center
             ctx.strokeStyle = '#2dd4bf';
             ctx.lineWidth = 1;
             ctx.beginPath();
@@ -215,7 +203,6 @@
                 return;
             }
 
-            // In black-borders mode: while detecting or if no borders exist, keep overlay hidden
             if (this.mode === 'black-borders') {
                 if (this.isDetecting || this.isNoBorders || !this.blackBorderCrop) {
                     this._overlayEl.style.display = 'none';
@@ -268,7 +255,6 @@
                 cropBoxW = rect.width * renderedW;
                 cropBoxH = rect.height * renderedH;
             } else {
-                // Fixed ratios: 9:16, 1:1, 4:5
                 let targetRatio = 9 / 16;
                 if (this.mode === '1:1') targetRatio = 1.0;
                 else if (this.mode === '4:5') targetRatio = 4 / 5;
@@ -344,12 +330,10 @@
                 }
             }
 
-            // Only show rule of thirds grid lines for preset ratios (9:16, 1:1, 4:5), not custom or black-borders
             if (gridLines) {
                 gridLines.style.display = (this.mode === 'custom' || this.mode === 'black-borders') ? 'none' : 'block';
             }
 
-            // Edge bars and handles for Custom mode
             const shouldHaveHandles = (this.mode === 'custom' && !isLocked);
             if (this._hasHandles !== shouldHaveHandles) {
                 this._hasHandles = shouldHaveHandles;
@@ -398,7 +382,7 @@
                 const handle = e.target.closest('[data-handle]');
                 const cropBox = e.target.closest('#crop-box');
                 const toolbar = e.target.closest('#crop-toolbar');
-                if (toolbar) return; // Allow toolbar button clicks without starting crop drag
+                if (toolbar) return;
 
                 const container = document.getElementById('hybridcut-canvas-container');
                 if (!container) return;
@@ -536,7 +520,6 @@
                     }
                 } else if (this.mode === 'custom') {
                     if (drag.mode === 'draw' && (this.customCrop.width < 0.02 || this.customCrop.height < 0.02)) {
-                        // Accidental click without drag - preserve draft
                     } else if (window.__sendCustomCrop && this.customCrop) {
                         window.__sendCustomCrop(this.customCrop);
                     }

@@ -13,8 +13,6 @@ enum ScanState {
     Failed,
 }
 
-/// Reads the video stream's packet index with ffprobe (no decoding) and returns every keyframe time.
-/// Returns an empty list when cancelled. Also used for the automatic scan when a video loads.
 pub async fn scan_keyframes(
     path: String,
     duration: f64,
@@ -68,7 +66,6 @@ pub async fn scan_keyframes(
 
     let mut lines = BufReader::new(stdout).lines();
     let mut keyframes: Vec<f64> = Vec::new();
-    // Files like .ts don't start at 0; timeline time (and ffmpeg -ss) count from the file start.
     let mut file_start = 0.0f64;
     let mut last_report = 0.0f64;
     let report_step = (duration / 200.0).max(0.25);
@@ -79,7 +76,6 @@ pub async fn scan_keyframes(
             crate::media::command_log::fail_command(&log_id, "Cancelled", None);
             return Ok(Vec::new());
         }
-        // Line format: pts_time=1.001000|dts_time=0.967633|flags=K__
         let mut pts: Option<f64> = None;
         let mut dts: Option<f64> = None;
         let mut is_key = false;
@@ -118,7 +114,6 @@ pub async fn scan_keyframes(
         }
     }
 
-    // The format section (start_time) is printed after the packets, so shift at the end.
     if file_start.abs() > 1e-6 {
         for k in keyframes.iter_mut() {
             *k = (*k - file_start).max(0.0);
@@ -138,7 +133,6 @@ pub async fn scan_keyframes(
     Ok(keyframes)
 }
 
-/// (average gap, longest gap) in seconds, including the gap from the last keyframe to the end.
 fn gap_stats(keyframes: &[f64], duration: f64) -> (f64, f64) {
     if keyframes.is_empty() {
         return (0.0, 0.0);

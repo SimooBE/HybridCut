@@ -15,11 +15,10 @@ pub fn ShortcutsTab(
     let mut search_query = use_signal(String::new);
     let mut selected_category = use_signal(|| "All".to_string());
     let mut recording_action_id = use_signal(|| None::<String>);
-    let mut status_message = use_signal(|| None::<(String, bool)>); // (text, is_success)
+    let mut status_message = use_signal(|| None::<(String, bool)>);
 
     let conflicts = detect_shortcut_conflicts(&shortcuts.read());
 
-    // Watch for recording action changes to spawn keyboard listener
     use_effect(move || {
         let rec_id = recording_action_id.read().clone();
         if let Some(action_id) = rec_id {
@@ -34,7 +33,6 @@ pub fn ShortcutsTab(
                     window.__keyRecordHandler = function(e) {
                         if (window.__stopKeyRecord) return;
                         if (!document.getElementById('hc-key-recording')) {
-                            // Settings was closed while waiting for a key.
                             window.__stopKeyRecord = true;
                             window.removeEventListener('keydown', window.__keyRecordHandler, true);
                             return;

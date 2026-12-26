@@ -15,7 +15,6 @@ use crate::tools::gif::delete_soon;
 use crate::tools::modal::ToolProgressBar;
 use crate::tools::video::parse_chapter_file;
 
-/// In the order of the window and of the new file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
     Video,
@@ -27,12 +26,10 @@ enum Kind {
 }
 
 impl Kind {
-    /// Video, audio and subtitles have a name, a language and a default track.
     fn is_track(self) -> bool {
         matches!(self, Kind::Video | Kind::Audio | Kind::Subtitles)
     }
 
-    /// A file has only one set of chapters and one cover.
     fn only_one(self) -> bool {
         matches!(self, Kind::Chapters | Kind::Cover)
     }
@@ -51,13 +48,9 @@ impl Kind {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Source {
-    /// Stream index in the file.
     Stream(usize),
-    /// Chapters of a video file.
     Chapters,
-    /// The file itself: a picture, a font or a text file with chapters.
     File,
-    /// Chapters made from the clips on the timeline.
     Clips,
 }
 
@@ -67,15 +60,12 @@ struct Item {
     kind: Kind,
     source: Source,
     path: String,
-    /// Part of a file that was added here, not of the open video.
     added: bool,
     enabled: bool,
     codec: String,
     details: String,
     name: String,
-    /// A code from the list, a language someone added, or "und".
     language: String,
-    /// The text while someone types a language that is not in the list.
     typing: Option<String>,
     is_default: bool,
     is_forced: bool,
@@ -94,7 +84,6 @@ fn chapters_text(count: usize) -> String {
     if count == 1 { "1 chapter".to_string() } else { format!("{} chapters", count) }
 }
 
-/// An item without a name, language or other settings.
 fn plain_item(kind: Kind, source: Source, path: &str, details: String) -> Item {
     Item {
         id: 0,
@@ -114,7 +103,6 @@ fn plain_item(kind: Kind, source: Source, path: &str, details: String) -> Item {
     }
 }
 
-/// Everything in a video, audio or subtitle file that can go into an MKV, and the names of what can't.
 fn read_items(json: &serde_json::Value, path: &str) -> (Vec<Item>, Vec<String>) {
     let mut items = Vec::new();
     let mut left_out = Vec::new();
@@ -166,7 +154,6 @@ fn read_items(json: &serde_json::Value, path: &str) -> (Vec<Item>, Vec<String>) 
         let mut item = plain_item(kind, source, path, details.join(", "));
         item.duration = duration;
         if kind.is_track() {
-            // MP4 files have a "handler" here, which is not a name.
             item.name = Some(text(&stream["tags"]["title"])).filter(|t| !t.to_lowercase().contains("handler")).unwrap_or_default();
             let language = text(&stream["tags"]["language"]);
             item.language = languages::code_of(&language).map(String::from).unwrap_or(language);
@@ -186,7 +173,6 @@ fn read_items(json: &serde_json::Value, path: &str) -> (Vec<Item>, Vec<String>) 
     (items, left_out)
 }
 
-/// Reads any file that can be added. Err: why it can't be used.
 fn read_file(path: &str) -> Result<(Vec<Item>, Vec<String>), String> {
     let not_usable = || format!("{} can't be added: there is nothing in it that fits into an MKV.", file_name(path));
     match extension(path).as_str() {
@@ -202,7 +188,6 @@ fn read_file(path: &str) -> Result<(Vec<Item>, Vec<String>), String> {
         }
         _ => {
             let (mut items, left_out) = probe(path).map(|json| read_items(&json, path)).unwrap_or_default();
-            // AC3, MP3 and SRT files can't store a language: it is often in their name.
             if let [item] = items.as_mut_slice() {
                 if item.language == "und" && matches!(item.kind, Kind::Audio | Kind::Subtitles) {
                     let name = Path::new(path).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
@@ -216,8 +201,6 @@ fn read_file(path: &str) -> Result<(Vec<Item>, Vec<String>), String> {
     }
 }
 
-/// A chapter file next to the video that belongs to it: "Movie_chapters.txt" for "Movie.mkv" or
-/// "Movie_1_video.mp4".
 fn chapter_file_for(video_path: &str) -> Option<PathBuf> {
     let video = Path::new(video_path);
     let video_name = video.file_stem()?.to_string_lossy().to_lowercase();
@@ -239,13 +222,10 @@ fn chapter_file_for(video_path: &str) -> Option<PathBuf> {
         })
         .filter(|path| parse_chapter_file(path).is_some_and(|(count, _)| count > 0))
         .collect();
-    // The closest name first.
     found.sort_by_key(|path| std::cmp::Reverse(path.as_os_str().len()));
     found.into_iter().next()
 }
 
-/// Puts new items into their group. The tracks that are there stay the default ones; new chapters
-/// or a new cover take the place of the old ones.
 fn add_items(items: &mut Vec<Item>, new: Vec<Item>, added: bool) {
     for mut item in new {
         item.id = items.iter().map(|i| i.id + 1).max().unwrap_or(0);
@@ -277,7 +257,6 @@ fn set_enabled(items: &mut [Item], id: usize, on: bool) {
     }
 }
 
-/// One default track of each kind. It goes to the top: some TVs always play the first one.
 fn set_default(items: &mut Vec<Item>, id: usize, on: bool) {
     let Some(at) = items.iter().position(|i| i.id == id) else { return };
     let kind = items[at].kind;
@@ -290,7 +269,6 @@ fn set_default(items: &mut Vec<Item>, id: usize, on: bool) {
     }
 }
 
-/// Swaps a track with the one above or below it.
 fn move_item(items: &mut [Item], id: usize, up: bool) {
     let Some(at) = items.iter().position(|i| i.id == id) else { return };
     let other = if up { at.checked_sub(1) } else { Some(at + 1) };
@@ -316,18 +294,15 @@ fn clips_as_chapters(clips: &[Segment]) -> String {
 }
 
 struct Plan {
-    /// Saves the cover that is inside a video as a picture first: MKV files only take it as a file.
     cover_step: Option<Vec<String>>,
     args: Vec<String>,
 }
 
-/// `chapters` is the text file with the chapters, `cover` the picture for the cover.
 fn build_plan(items: &[Item], chapters: Option<&Path>, cover: Option<&Path>, out_file: &Path) -> Plan {
     let used: Vec<&Item> = items.iter().filter(|i| i.enabled).collect();
     let start = || ["-y", "-hide_banner", "-nostats", "-progress", "pipe:2"].map(String::from).to_vec();
     let path_text = |path: &Path| path.to_string_lossy().to_string();
 
-    // Files to read. A cover from a video is saved by its own step.
     let mut inputs: Vec<&str> = Vec::new();
     for item in &used {
         let from_media = matches!(item.source, Source::Stream(_) | Source::Chapters) && item.kind != Kind::Cover;
@@ -355,7 +330,6 @@ fn build_plan(items: &[Item], chapters: Option<&Path>, cover: Option<&Path>, out
                 fonts += 1;
                 continue;
             }
-            // Subtitles of MP4 files don't exist in MKV files: they become SRT.
             if let Some((_, codec)) = subtitle_file(&item.codec).filter(|(_, c)| kind == Kind::Subtitles && *c != "copy") {
                 settings.extend([format!("-c:s:{}", number), codec.to_string()]);
             }
@@ -363,7 +337,6 @@ fn build_plan(items: &[Item], chapters: Option<&Path>, cover: Option<&Path>, out
                 settings.extend([format!("-c:a:{}", number), "pcm_s24le".to_string()]);
             }
             if item.codec == "mpeg4" {
-                // Old AVI videos can have frames packed in a way that only works in AVI.
                 settings.extend([format!("-bsf:v:{}", number), "mpeg4_unpack_bframes".to_string()]);
             }
             let (code, extra) = languages::stored_as(item.typing.as_deref().unwrap_or(&item.language));
@@ -434,7 +407,6 @@ fn build_plan(items: &[Item], chapters: Option<&Path>, cover: Option<&Path>, out
     Plan { cover_step, args }
 }
 
-/// Makes the MKV file. Ok(false): cancelled.
 async fn make_file(
     items: Vec<Item>,
     clips: Vec<Segment>,
@@ -527,7 +499,6 @@ fn RemoveButton(items: Signal<Vec<Item>>, id: usize) -> Element {
     }
 }
 
-/// The languages of the list, the ones someone added, and "Add a language...".
 #[component]
 fn LanguageField(item: Item, items: Signal<Vec<Item>>, own_languages: Signal<Vec<String>>) -> Element {
     const ADD: &str = "add";
@@ -588,7 +559,6 @@ fn LanguageField(item: Item, items: Signal<Vec<Item>>, own_languages: Signal<Vec
     let language = item.language.clone();
     let mut own = own_languages.read().clone();
     let is_own = own.contains(&language);
-    // A code the video has that is not in the list.
     if !is_own && language != "und" && languages::code_of(&language).is_none() {
         own.push(language.clone());
     }
@@ -816,7 +786,6 @@ pub fn MultiplexerModal(
         }
     });
 
-    // What is in the open video.
     use_hook({
         let clips = clips.clone();
         move || {
@@ -1052,7 +1021,6 @@ pub fn MultiplexerModal(
                     }
                 }
 
-                // From here on always in view, also with a long list.
                 div { class: "px-5 py-3 border-t border-zinc-800 flex items-center justify-between gap-4 shrink-0",
                     div { class: "flex items-center gap-2 shrink-0",
                         span { class: "text-[12px] text-zinc-100", "File name" }
@@ -1176,13 +1144,11 @@ mod tests {
         let now = args(&items);
         assert!(now.contains("-map 0:1 -map 1:0 -map 0:2") && now.contains("-map_chapters 2"), "{now}");
 
-        // The new sound first.
         let id = items.iter().find(|i| i.path == "b.mp3").unwrap().id;
         set_default(&mut items, id, true);
         assert!(args(&items).contains("-map 0:0 -map 1:0 -map 0:1"));
         move_item(&mut items, id, false);
         assert!(args(&items).contains("-map 0:0 -map 0:1 -map 1:0"));
-        // Never out of its group.
         move_item(&mut items, id, false);
         assert!(args(&items).contains("-map 0:0 -map 0:1 -map 1:0"));
     }

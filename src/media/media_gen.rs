@@ -6,8 +6,6 @@ pub struct ThumbnailItem {
     pub data_url: String,
 }
 
-/// Extracts a single thumbnail at `time` (seconds) from `file_path`.
-/// Returns `Option<ThumbnailItem>` containing the time and base64 data URL.
 pub fn extract_single_thumbnail(file_path: &str, time: f64) -> Option<ThumbnailItem> {
     if file_path.is_empty() || !std::path::Path::new(file_path).exists() {
         return None;
@@ -16,12 +14,11 @@ pub fn extract_single_thumbnail(file_path: &str, time: f64) -> Option<ThumbnailI
     let safe_time = time.max(0.0);
     let thumb_vf = format!("scale=140:-1{}", super::video_colors::video_colors(file_path).still_options());
 
-    // Primary strategy: Fast seek + output directly to memory stdout pipe
     let mut cmd = std::process::Command::new(&ffmpeg_bin);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        cmd.creation_flags(0x08000000);
     }
     cmd.arg("-hide_banner").arg("-v").arg("error");
     if safe_time >= 0.1 {
@@ -46,7 +43,6 @@ pub fn extract_single_thumbnail(file_path: &str, time: f64) -> Option<ThumbnailI
         }
     }
 
-    // Fallback strategy: Capture to temporary file if piping fails
     let temp_file = std::env::temp_dir().join(format!(
         "hybridcut_thumb_{}_{}_{}.jpg",
         std::process::id(),
@@ -91,8 +87,6 @@ pub fn extract_single_thumbnail(file_path: &str, time: f64) -> Option<ThumbnailI
     None
 }
 
-/// Generates `count` evenly-spaced thumbnails across `duration` for the timeline filmstrip.
-/// Thumbnails are extracted concurrently in batches of 5.
 pub async fn generate_thumbnails(file_path: &str, duration: f64, count: usize) -> Vec<ThumbnailItem> {
     if duration <= 0.0 || count == 0 || file_path.is_empty() {
         return Vec::new();
@@ -131,8 +125,6 @@ pub async fn generate_thumbnails(file_path: &str, duration: f64, count: usize) -
     thumbnails
 }
 
-/// Extracts an audio waveform PNG from `file_path` for `audio_track` (0-based audio stream index)
-/// as a base64 data URL.
 pub fn extract_waveform_blocking(file_path: &str, audio_track: usize) -> Option<String> {
     if file_path.is_empty() || !std::path::Path::new(file_path).exists() {
         return None;
@@ -143,12 +135,11 @@ pub fn extract_waveform_blocking(file_path: &str, audio_track: usize) -> Option<
         audio_track
     );
 
-    // Primary strategy: generate waveform and pipe PNG bytes directly to stdout
     let mut cmd = std::process::Command::new(&ffmpeg_bin);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        cmd.creation_flags(0x08000000);
     }
     cmd.arg("-hide_banner").arg("-v").arg("error")
         .arg("-i").arg(file_path)
@@ -168,7 +159,6 @@ pub fn extract_waveform_blocking(file_path: &str, audio_track: usize) -> Option<
         }
     }
 
-    // Fallback strategy: write to temporary PNG file if stdout piping fails
     let temp_file = std::env::temp_dir().join(format!(
         "hybridcut_wave_{}_{}.png",
         std::process::id(),
@@ -206,7 +196,6 @@ pub fn extract_waveform_blocking(file_path: &str, audio_track: usize) -> Option<
     None
 }
 
-/// Asynchronously generates an audio waveform PNG for the given file and 0-based audio track.
 pub async fn generate_waveform(file_path: &str, audio_track: usize) -> Option<String> {
     if file_path.is_empty() || !std::path::Path::new(file_path).exists() {
         return None;

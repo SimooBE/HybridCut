@@ -17,7 +17,6 @@ pub fn Toggle(on: bool, on_change: EventHandler<bool>) -> Element {
     }
 }
 
-/// Small segmented choice (2-3 options).
 #[component]
 pub fn Choice(options: Vec<(String, String)>, value: String, on_change: EventHandler<String>) -> Element {
     rsx! {

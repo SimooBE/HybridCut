@@ -23,7 +23,6 @@ pub fn TimecodeDisplay(
     let safe_fps = if fps <= 0.0 { 30.0 } else { fps };
     let total_frames = (duration * safe_fps).round() as i64;
     let in_frame = (seg.start * safe_fps).round() as i64;
-    // Out shows the clip's last frame; the clip itself ends one frame later (seg.end).
     let frame_sec = 1.0 / safe_fps;
     let out_frame = ((seg.end * safe_fps).round() as i64 - 1).max(in_frame);
 
@@ -45,7 +44,6 @@ pub fn TimecodeDisplay(
     let display_in_frame_text = if *is_editing_in_frame.read() { in_frame_text.read().clone() } else { in_frame.to_string() };
     let display_out_frame_text = if *is_editing_out_frame.read() { out_frame_text.read().clone() } else { out_frame.to_string() };
 
-    // Keep inputs synced when active_segment changes externally and user is NOT typing in that input
     use_effect(use_reactive((&seg.id, &seg.start, &seg.end, &safe_fps), move |(_id, s, e, f)| {
         if !*is_editing_in.read() {
             in_text.set(format_timecode(s, true));

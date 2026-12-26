@@ -1,7 +1,6 @@
 use dioxus::prelude::*;
 use crate::media::color_science::{ColorGradeSettings, COLOR_GRADE_PRESETS};
 
-/// Dispatches real-time color updates directly to the WebGL2 preview engine.
 pub fn sync_grade_to_js(grade: &ColorGradeSettings) {
     if let Ok(json) = serde_json::to_string(grade) {
         let js = format!(
@@ -12,7 +11,6 @@ pub fn sync_grade_to_js(grade: &ColorGradeSettings) {
     }
 }
 
-/// One labelled slider. Clicking the value resets it to neutral.
 #[component]
 fn ColorSlider(
     label: &'static str,
@@ -65,7 +63,6 @@ pub fn ColorGradingPanel(
     on_toggle_split: EventHandler<()>,
     on_close: EventHandler<()>,
 ) -> Element {
-    // Applies one slider change; moving any slider switches color on.
     let set = {
         let settings = settings.clone();
         move |apply: fn(&mut ColorGradeSettings, f64), v: f64| {
@@ -76,7 +73,6 @@ pub fn ColorGradingPanel(
         }
     };
 
-    // Brightness drives the midtone (gamma) master: slider ±100 = ±0.5.
     let brightness = settings.gamma.master * 200.0;
 
     let deck_style = "position: fixed; z-index: 50; top: 50%; left: 50%; transform: translate(calc(-50% + var(--deck-dx, 0px)), calc(-50% + var(--deck-dy, 0px))); width: 560px; max-width: calc(100vw - 32px);";
@@ -110,7 +106,6 @@ pub fn ColorGradingPanel(
                             );
                         },
                         svg { class: "w-4 h-4", view_box: "24 24 208 208",
-                            // Auto: sparkles
                             g { fill: "currentColor", stroke: "currentColor", stroke_width: "10", stroke_linejoin: "round",
                                 path { d: "M108 80Q118.9 137.1 176 148Q118.9 158.9 108 216Q97.1 158.9 40 148Q97.1 137.1 108 80Z" }
                                 path { d: "M194 40Q198.8 65.2 224 70Q198.8 74.8 194 100Q189.2 74.8 164 70Q189.2 65.2 194 40Z" }
@@ -123,7 +118,6 @@ pub fn ColorGradingPanel(
                         class: if split_enabled { icon_btn_on } else { icon_btn },
                         onclick: move |_| on_toggle_split.call(()),
                         svg { class: "w-4 h-4", view_box: "24 24 208 208",
-                            // Split view: left half "before" (filled), right half "after"
                             rect { x: "44", y: "64", width: "168", height: "128", rx: "26", fill: "none", stroke: "currentColor", stroke_width: "16" }
                             path { d: "M128 64H70A26 26 0 0 0 44 90V166A26 26 0 0 0 70 192H128Z", fill: "currentColor" }
                             path { d: "M128 40V216", stroke: "currentColor", stroke_width: "16", stroke_linecap: "round" }

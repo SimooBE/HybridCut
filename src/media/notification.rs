@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::OnceLock;
 
-/// Configuration options for dispatching a notification.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct NotificationOptions {
     pub title: String,
@@ -13,7 +12,6 @@ pub struct NotificationOptions {
     pub silent: Option<bool>,
 }
 
-/// Resolved task display metadata for notifications based on tool name and custom options.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedTaskInfo {
     pub tool_name: String,
@@ -29,7 +27,6 @@ static IS_ENABLED: AtomicBool = AtomicBool::new(true);
 static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
 static GLOBAL_SERVICE: OnceLock<NotificationService> = OnceLock::new();
 
-/// Clean canonical path to strip Windows UNC prefix `\\?\` if present.
 fn clean_canonical_path(p: PathBuf) -> PathBuf {
     let s = p.to_string_lossy();
     if let Some(stripped) = s.strip_prefix(r"\\?\") {
@@ -39,7 +36,6 @@ fn clean_canonical_path(p: PathBuf) -> PathBuf {
     }
 }
 
-/// NotificationService coordinates desktop toast notifications.
 #[derive(Debug, Clone)]
 pub struct NotificationService {
     enabled: bool,
@@ -47,7 +43,6 @@ pub struct NotificationService {
 }
 
 impl NotificationService {
-    /// Constructs a new NotificationService with icon resolution.
     pub fn new(enabled: bool) -> Self {
         let icon_path = Self::resolve_icon_path();
         #[cfg(target_os = "windows")]
@@ -55,26 +50,21 @@ impl NotificationService {
         Self { enabled, icon_path }
     }
 
-    /// Sets whether notifications are enabled.
     pub fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
     }
 
-    /// Returns whether notifications are enabled.
     pub fn is_enabled(&self) -> bool {
         self.enabled
     }
 
-    /// Returns the resolved icon path, if found.
     pub fn icon_path(&self) -> Option<&Path> {
         self.icon_path.as_deref()
     }
 
-    /// Resolves the app icon path from common project and binary candidate locations.
     pub fn resolve_icon_path() -> Option<PathBuf> {
         let mut candidates = Vec::new();
 
-        // 1. Current working directory candidates
         if let Ok(cwd) = std::env::current_dir() {
             candidates.push(cwd.join("assets").join("icon.png"));
             candidates.push(cwd.join("icon.png"));
@@ -88,7 +78,6 @@ impl NotificationService {
             candidates.push(cwd.join("public").join("icon.ico"));
         }
 
-        // 2. Binary directory candidates
         if let Ok(exe_path) = std::env::current_exe() {
             if let Some(exe_dir) = exe_path.parent() {
                 candidates.push(exe_dir.join("assets").join("icon.png"));
@@ -102,15 +91,12 @@ impl NotificationService {
             }
         }
 
-        // 3. Embedded icon extracted to %LOCALAPPDATA%\HybridCut (works in standalone .exe builds
-        // without shipping separate icon files in resources/)
         let persistent_ico = crate::file_association::ensure_persistent_icons();
         if let Some(dir) = persistent_ico.parent() {
             candidates.push(dir.join("icon.png"));
             candidates.push(dir.join("icon.ico"));
         }
 
-        // 4. Compile-time manifest candidates
         candidates.push(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icon.png")));
         candidates.push(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/icon.png")));
         candidates.push(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/resources/icon.png")));
@@ -127,24 +113,18 @@ impl NotificationService {
         None
     }
 
-    /// Generic method to dispatch a notification when the window is not focused.
-    /// Returns true if dispatched, false otherwise.
     pub fn notify(&self, options: &NotificationOptions) -> bool {
         if !self.enabled {
             return false;
         }
 
-        // Check if the user is currently focused on the HybridCut window
         if is_window_focused() {
-            // User is actively focused on HybridCut window, do not send OS notification toast
             return false;
         }
 
         dispatch_system_notification(options, self.icon_path.as_deref())
     }
 
-    /// Sends a Windows notification if notifications are enabled and the user is NOT
-    /// currently focused on the application window (e.g. user is on another window or minimized).
     pub fn notify_export_complete(
         &self,
         title: &str,
@@ -159,7 +139,6 @@ impl NotificationService {
         })
     }
 
-    /// Sends a Windows error notification if export fails while user is on another window.
     pub fn notify_export_failed(&self, title: &str, body: &str) -> bool {
         self.notify(&NotificationOptions {
             title: title.to_string(),
@@ -169,7 +148,6 @@ impl NotificationService {
         })
     }
 
-    /// Sends a specialized notification for completion of a tool (e.g. Stream Downloader, GIF Maker).
     pub fn notify_tool_complete(
         &self,
         tool_name: &str,
@@ -191,7 +169,6 @@ impl NotificationService {
         })
     }
 
-    /// Sends a specialized notification for failure of a tool.
     pub fn notify_tool_failed(
         &self,
         tool_name: &str,
@@ -223,8 +200,6 @@ impl Default for NotificationService {
     }
 }
 
-/// Resolves task display metadata for notifications based on tool name and custom options.
-/// Matches `taskbarProgressService.ts:resolveTaskInfo` 1:1.
 pub fn resolve_task_info(
     task_name: Option<&str>,
     options: Option<&crate::media::taskbar::StandaloneTaskOptions>,
@@ -344,7 +319,6 @@ pub fn resolve_task_info(
     }
 }
 
-/// Builds completion notification options matching `taskbarProgressService.ts:complete`.
 pub fn build_completion_notification(
     task_name: Option<&str>,
     options: Option<&crate::media::taskbar::StandaloneTaskOptions>,
@@ -381,7 +355,6 @@ pub fn build_completion_notification(
     }
 }
 
-/// Builds error notification options matching `taskbarProgressService.ts:setError`.
 pub fn build_error_notification(
     task_name: Option<&str>,
     options: Option<&crate::media::taskbar::StandaloneTaskOptions>,
@@ -421,13 +394,10 @@ pub fn build_error_notification(
     }
 }
 
-/// Registers the application's main window handle (HWND on Windows)
-/// to enable checking if the window is currently focused.
 pub fn set_main_hwnd(hwnd: isize) {
     MAIN_HWND.store(hwnd, Ordering::Relaxed);
 }
 
-/// Restores and brings the main window to the foreground if minimized or blurred.
 pub fn restore_and_focus_window() {
     #[cfg(target_os = "windows")]
     {
@@ -440,7 +410,6 @@ pub fn restore_and_focus_window() {
             }
             unsafe {
                 if IsIconic(hwnd) != 0 {
-                    // SW_RESTORE = 9
                     ShowWindow(hwnd, 9);
                 }
                 SetForegroundWindow(hwnd);
@@ -451,12 +420,10 @@ pub fn restore_and_focus_window() {
 
 static WINDOW_FOCUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
-/// Told by the window's own focus events.
 pub fn set_window_focused(focused: bool) {
     WINDOW_FOCUSED.store(focused, Ordering::Relaxed);
 }
 
-/// Checks if the main application window is currently focused by the user.
 pub fn is_window_focused() -> bool {
     #[cfg(target_os = "windows")]
     {
@@ -482,17 +449,14 @@ fn get_global_service() -> &'static NotificationService {
     })
 }
 
-/// Sets whether global notifications are enabled.
 pub fn set_enabled(enabled: bool) {
     IS_ENABLED.store(enabled, Ordering::Relaxed);
 }
 
-/// Checks whether global notifications are enabled.
 pub fn is_enabled() -> bool {
     IS_ENABLED.load(Ordering::Relaxed)
 }
 
-/// Dispatches a notification using the global NotificationService.
 pub fn notify(options: NotificationOptions) -> bool {
     if !is_enabled() {
         return false;
@@ -500,7 +464,6 @@ pub fn notify(options: NotificationOptions) -> bool {
     get_global_service().notify(&options)
 }
 
-/// Dispatches an export completed notification.
 pub fn notify_export_complete(
     title: impl AsRef<str>,
     body: impl AsRef<str>,
@@ -512,7 +475,6 @@ pub fn notify_export_complete(
     get_global_service().notify_export_complete(title.as_ref(), body.as_ref(), output_file_path)
 }
 
-/// Dispatches an export failed notification.
 pub fn notify_export_failed(title: impl AsRef<str>, body: impl AsRef<str>) -> bool {
     if !is_enabled() {
         return false;
@@ -520,7 +482,6 @@ pub fn notify_export_failed(title: impl AsRef<str>, body: impl AsRef<str>) -> bo
     get_global_service().notify_export_failed(title.as_ref(), body.as_ref())
 }
 
-/// Dispatches a specialized tool completed notification.
 pub fn notify_tool_complete(
     tool_name: &str,
     action_name: &str,
@@ -533,7 +494,6 @@ pub fn notify_tool_complete(
     get_global_service().notify_tool_complete(tool_name, action_name, target_name, output_file_path)
 }
 
-/// Dispatches a specialized tool failed notification.
 pub fn notify_tool_failed(
     tool_name: &str,
     action_name: &str,
@@ -545,13 +505,10 @@ pub fn notify_tool_failed(
     get_global_service().notify_tool_failed(tool_name, action_name, target_name)
 }
 
-/// Ensures that HybridCut's AppUserModelID (AUMID) and branding are registered with Windows
-/// so that notifications show "HybridCut" and the app icon instead of "Windows PowerShell".
 #[cfg(target_os = "windows")]
 pub fn ensure_windows_aumid_registered(icon_path: Option<&Path>) {
     use std::os::windows::ffi::OsStrExt;
 
-    // 1. Set explicit process AppUserModelID
     extern "system" {
         fn SetCurrentProcessExplicitAppUserModelID(AppID: *const u16) -> i32;
     }
@@ -563,7 +520,6 @@ pub fn ensure_windows_aumid_registered(icon_path: Option<&Path>) {
         let _ = SetCurrentProcessExplicitAppUserModelID(wide.as_ptr());
     }
 
-    // 2. Register AUMID in user registry for toast notification branding
     use std::os::windows::process::CommandExt;
     let mut cmd = std::process::Command::new("reg");
     cmd.args(&[
@@ -575,7 +531,7 @@ pub fn ensure_windows_aumid_registered(icon_path: Option<&Path>) {
         "HybridCut",
         "/f",
     ]);
-    cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    cmd.creation_flags(0x08000000);
     let _ = cmd.output();
 
     if let Some(icon) = icon_path {
@@ -594,7 +550,6 @@ pub fn ensure_windows_aumid_registered(icon_path: Option<&Path>) {
     }
 }
 
-/// Underlying OS notification dispatch.
 fn dispatch_system_notification(
     options: &NotificationOptions,
     icon_path: Option<&Path>,
@@ -604,7 +559,6 @@ fn dispatch_system_notification(
     let silent = options.silent.unwrap_or(false);
     let icon_str = icon_path.map(|p| p.to_string_lossy().to_string());
 
-    // Spawn on blocking thread to prevent any UI interruption
     std::thread::spawn(move || {
         let mut notif = notify_rust::Notification::new();
         notif.appname("HybridCut")

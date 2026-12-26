@@ -1,7 +1,6 @@
 use crate::state::Segment;
 use dioxus::prelude::*;
 
-/// Ways to write the clip list. The two "Ranges" formats are the ones Paste Ranges reads back.
 const FORMATS: [(&str, &str, &str); 5] = [
     ("ranges_time", "Ranges (timecodes)", "Paste back with Paste Ranges → Seconds / Timecodes."),
     ("ranges_frames", "Ranges (frame numbers)", "Paste back with Paste Ranges → Frame numbers."),
@@ -10,20 +9,17 @@ const FORMATS: [(&str, &str, &str); 5] = [
     ("csv", "CSV (spreadsheet)", "Name, start, end and duration, as timecodes and in seconds."),
 ];
 
-/// HH:MM:SS.mmm, rounded to the millisecond.
 fn tc_ms(sec: f64) -> String {
     let ms_total = (sec.max(0.0) * 1000.0).round() as u64;
     let (h, m, s, ms) = (ms_total / 3_600_000, (ms_total / 60_000) % 60, (ms_total / 1000) % 60, ms_total % 1000);
     format!("{:02}:{:02}:{:02}.{:03}", h, m, s, ms)
 }
 
-/// HH:MM:SS (whole seconds, rounded down).
 fn tc_s(sec: f64) -> String {
     let t = sec.max(0.0).floor() as u64;
     format!("{:02}:{:02}:{:02}", t / 3600, (t / 60) % 60, t % 60)
 }
 
-/// YouTube style: M:SS, or H:MM:SS from one hour on.
 fn yt(sec: f64) -> String {
     let t = sec.max(0.0).floor() as u64;
     if t >= 3600 {
@@ -46,7 +42,6 @@ pub fn format_clip_list(segments: &[Segment], fps: f64, format: &str) -> String 
     match format {
         "ranges_frames" => segments
             .iter()
-            // End frame is inclusive, as on the clip cards and in Paste Ranges.
             .map(|s| {
                 let a = (s.start * fps).round() as i64;
                 let b = ((s.end * fps).round() as i64 - 1).max(a);
@@ -96,7 +91,6 @@ pub fn format_clip_list(segments: &[Segment], fps: f64, format: &str) -> String 
     }
 }
 
-/// Clips > Copy Clip List: the clips as text in a chosen format, to copy or save.
 #[component]
 pub fn ExportClipListModal(segments: Vec<Segment>, fps: f64, video_name: String, on_close: EventHandler<()>) -> Element {
     let mut format = use_signal(|| "ranges_time".to_string());
@@ -209,7 +203,6 @@ mod tests {
     fn ranges_round_trip_with_paste_ranges() {
         let s = vec![seg("Clip 1", 70.0, 150.0), seg("Clip 2", 3725.5, 3730.0)];
         assert_eq!(format_clip_list(&s, 25.0, "ranges_time"), "00:01:10.000 00:02:30.000\n01:02:05.500 01:02:10.000");
-        // 25 fps: 70 s = frame 1750, end 150 s = frame 3750 exclusive -> 3749 inclusive
         assert_eq!(format_clip_list(&s, 25.0, "ranges_frames").lines().next().unwrap(), "1750 3749");
     }
 

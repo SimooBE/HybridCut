@@ -1,7 +1,3 @@
-//! HybridCut's log file, for troubleshooting: app start, failed FFmpeg commands and crashes.
-//! %APPDATA%\HybridCut\logs\hybridcut.log (kept under 1 MB: the previous log moves to
-//! hybridcut.old.log). "Report a Problem" (Help menu) shows the end of it.
-
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -18,7 +14,6 @@ pub fn log_path() -> PathBuf {
     log_dir().join("hybridcut.log")
 }
 
-/// "2026-12-17 19:55:01 UTC"
 fn timestamp() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -26,7 +21,6 @@ fn timestamp() -> String {
         .unwrap_or(0);
     let days = (secs / 86_400) as i64;
     let rem = secs % 86_400;
-    // Civil date from days since 1970-01-01.
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -47,7 +41,6 @@ fn timestamp() -> String {
     )
 }
 
-/// Adds one entry to the log. Never fails (logging must not break anything).
 pub fn log(message: &str) {
     let path = log_path();
     let _ = std::fs::create_dir_all(log_dir());
@@ -56,7 +49,6 @@ pub fn log(message: &str) {
     }
 }
 
-/// Call once at startup: keeps the log small, records the start and logs crashes.
 pub fn init() {
     let path = log_path();
     if std::fs::metadata(&path).map(|m| m.len() > MAX_LOG_BYTES).unwrap_or(false) {
@@ -85,7 +77,6 @@ pub fn init() {
     }));
 }
 
-/// The last `lines` lines of the log.
 pub fn tail(lines: usize) -> String {
     let text = std::fs::read_to_string(log_path()).unwrap_or_default();
     let all: Vec<&str> = text.lines().collect();
@@ -93,7 +84,6 @@ pub fn tail(lines: usize) -> String {
     all[start..].join("\n")
 }
 
-/// The system's name and version, e.g. "Microsoft Windows [Version 10.0.22631.4602]".
 pub fn os_version() -> String {
     #[cfg(windows)]
     {
@@ -122,7 +112,6 @@ pub fn os_version() -> String {
     }
 }
 
-/// Everything a bug report needs, ready to paste into a GitHub issue.
 pub fn problem_report() -> String {
     let ffmpeg = crate::media::bin_resolver::detect_binaries();
     let failed: Vec<String> = crate::media::command_log::get_all_commands()

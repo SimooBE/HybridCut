@@ -8,7 +8,6 @@ pub struct SnapshotWarningToastProps {
     pub on_dismiss: EventHandler<()>,
 }
 
-/// Frame snapshot saved notification toast with thumbnail, filename, and Show in Folder button.
 #[component]
 pub fn SnapshotWarningToast(props: SnapshotWarningToastProps) -> Element {
     let file_path = props.data.file_path.clone();

@@ -22,7 +22,6 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 ureq = "2.12"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
-# Same version as the window library uses.
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
 
@@ -30,7 +29,6 @@ gtk = "0.18"
 winres = "0.1"
 
 [profile.dev]
-# Own code: light optimisation for much faster rebuilds (dependencies below stay at opt-level 3)
 opt-level = 1
 debug = 1
 incremental = true

@@ -56,7 +56,6 @@ pub fn sanitize_filename(filename: &str) -> String {
         return "unnamed".to_string();
     }
 
-    // 1. Strip control characters and replace Windows illegal characters: \ / : * ? " < > |
     let mut clean = String::with_capacity(trimmed.len());
     for c in trimmed.chars() {
         if c.is_control() || matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
@@ -66,18 +65,15 @@ pub fn sanitize_filename(filename: &str) -> String {
         }
     }
 
-    // 2. Collapse consecutive underscores: '___' -> '_'
     while clean.contains("__") {
         clean = clean.replace("__", "_");
     }
 
-    // 3. Trim trailing spaces, periods, and underscores
     let clean = clean.trim().trim_end_matches(|c| c == '.' || c == ' ' || c == '_').trim();
     if clean.is_empty() {
         return "unnamed".to_string();
     }
 
-    // 4. Windows reserved device names (CON, PRN, AUX, NUL, COM1-9, LPT1-9)
     let upper = clean.to_uppercase();
     let is_reserved = matches!(
         upper.as_str(),
@@ -92,19 +88,13 @@ pub fn sanitize_filename(filename: &str) -> String {
     }
 }
 
-/// Default name for exported files: the source video's name and the cut range, e.g.
-/// "Holiday 00-01-10 - 00-02-30". Where there is no single range (merged file, chapters) it is
-/// just the source's name. An existing file is never overwritten: the export adds " (2)",
-/// " (3)"... (see cutter::free_output_path).
 pub const DEFAULT_OUTPUT_NAME: &str = "{name} {from} - {to}";
 
-/// A time for a file name: HH-MM-SS (":" isn't allowed in Windows file names).
 fn name_time(sec: f64) -> String {
     let t = sec.max(0.0).floor() as u64;
     format!("{:02}-{:02}-{:02}", t / 3600, (t / 60) % 60, t % 60)
 }
 
-/// True for an empty name box and for the older default names.
 fn is_default_output_name(pattern: &str) -> bool {
     matches!(pattern.trim(), "" | "_cut" | "{name}_cut" | "untitled" | "{name}" | DEFAULT_OUTPUT_NAME)
 }
@@ -118,7 +108,6 @@ pub fn resolve_filename_pattern(
     resolve_output_name(pattern, source_file, seg_idx, total_segs, None)
 }
 
-/// Like resolve_filename_pattern, with the clip's In/Out (seconds) for the {from} and {to} tokens.
 pub fn resolve_output_name(
     pattern: &str,
     source_file: &str,
@@ -135,15 +124,12 @@ pub fn resolve_output_name(
     let seq_str = format!("{:02}", seg_idx + 1);
 
     let trimmed = pattern.trim();
-    // Default name is the source's name (older saved defaults "untitled", "{name}_cut" and "_cut"
-    // map to it too).
     let mut template = if is_default_output_name(trimmed) {
         DEFAULT_OUTPUT_NAME.to_string()
     } else {
         trimmed.to_string()
     };
 
-    // Strip known video extension suffix if user accidentally typed it in pattern (e.g. "mycut.mp4")
     let known_exts = [".mp4", ".mkv", ".mov", ".webm", ".avi", ".ts", ".m4v"];
     for ext in &known_exts {
         if template.to_lowercase().ends_with(ext) {
@@ -152,7 +138,6 @@ pub fn resolve_output_name(
         }
     }
 
-    // Cut range: {from} / {to}. Without a range (merged file, chapters) the range part is dropped.
     let has_range_tokens = template.to_lowercase().contains("{from}") || template.to_lowercase().contains("{to}");
     match range {
         Some((from, to)) => {
@@ -174,7 +159,6 @@ pub fn resolve_output_name(
         }
     }
 
-    // Replace supported tokens: name, date, seq
     template = template
         .replace("{name}", raw_base)
         .replace("{NAME}", raw_base)
@@ -183,9 +167,6 @@ pub fn resolve_output_name(
         .replace("{seq}", &seq_str)
         .replace("{SEQ}", &seq_str);
 
-    // If exporting multiple separate segments and the user's template does NOT contain {seq},
-    // automatically append `_01`, `_02` so files don't overwrite each other.
-    // (Names with the cut range are already different from each other.)
     if total_segs > 1 && !trimmed.to_lowercase().contains("{seq}") && !(has_range_tokens && range.is_some()) {
         template = format!("{}_{:02}", template, seg_idx + 1);
     }
@@ -193,7 +174,6 @@ pub fn resolve_output_name(
     sanitize_filename(&template)
 }
 
-/// Resolves an output filename for a separate clip, optionally incorporating the clip's Cut List name.
 pub fn resolve_clip_output_name(
     pattern: &str,
     source_file: &str,
@@ -218,7 +198,6 @@ pub fn resolve_clip_output_name(
         if let Some(raw_clip) = trimmed_clip {
             let clean_clip = sanitize_filename(raw_clip);
             let trimmed_pat = pattern.trim();
-            // The same name as in the cut list.
             if is_default_output_name(trimmed_pat) {
                 return clean_clip;
             }
@@ -230,8 +209,6 @@ pub fn resolve_clip_output_name(
     resolve_output_name(pattern, source_file, seg_idx, total_segs, range)
 }
 
-/// Why this export can't be a stream copy (flip, crop, color, VFR, rotation in MKV/WebM/TS).
-/// Empty = Lossless and Smart are allowed. Used by the Export window and Quick Export.
 pub fn reencode_reasons_for(meta: &VideoMetadata, settings: &ExportSettings, crop_mode: &str) -> Vec<String> {
     let mut reencode_reasons = Vec::new();
     if settings.flip != "none" && !settings.flip.is_empty() {
@@ -258,13 +235,9 @@ pub fn reencode_reasons_for(meta: &VideoMetadata, settings: &ExportSettings, cro
             settings.color_grade.summary_badge()
         ));
     }
-    // Variable frame rate: stream copy (Lossless / Smart) drifts out of sync and its rotation is only a
-    // playback hint, so VFR files must always be re-encoded.
     if meta.is_vfr {
         reencode_reasons.push("Variable frame rate (VFR)".to_string());
     }
-    // Stream copy only stores rotation as a playback note. MKV/WebM/TS players often ignore it,
-    // so rotating into those containers must turn the pixels (re-encode). MP4/MOV keep stream copy.
     let out_container = if settings.output_container == "original" || settings.output_container.is_empty() {
         Path::new(&meta.file_path)
             .extension()
@@ -280,7 +253,6 @@ pub fn reencode_reasons_for(meta: &VideoMetadata, settings: &ExportSettings, cro
     reencode_reasons
 }
 
-/// WebM accepts only VP8/VP9/AV1 video and Opus/Vorbis audio; anything else makes ffmpeg fail.
 pub fn webm_conflict_for(meta: &VideoMetadata, settings: &ExportSettings) -> bool {
     let out_ext: String = if settings.output_container.is_empty() || settings.output_container == "original" {
         Path::new(&meta.file_path)
@@ -331,10 +303,8 @@ pub fn ExportModal(
     default_export_dir: String,
     #[props(default)]
     initial_open_presets: bool,
-    /// Keyframes found by the automatic background scan (used when no manual scan exists).
     #[props(default)]
     scanned_keyframes: Vec<f64>,
-    /// True while the background keyframe scan is still running.
     #[props(default)]
     keyframes_scanning: bool,
 ) -> Element {
@@ -358,7 +328,6 @@ pub fn ExportModal(
         .to_string_lossy()
         .to_string();
 
-    // Effective segments for export: either all timeline clips or just the sidebar-selected subset.
     let selected_segments: Vec<Segment> = segments
         .iter()
         .filter(|s| selected_segment_ids.contains(&s.id))
@@ -380,7 +349,6 @@ pub fn ExportModal(
         segment_count
     };
 
-    // Check thumbnail preview on path change
     let thumb_path_opt = settings.thumbnail_image_path.clone();
     use_effect(use_reactive(&thumb_path_opt, move |path_opt| {
         if let Some(path) = path_opt {
@@ -394,7 +362,6 @@ pub fn ExportModal(
         }
     }));
 
-    // Re-encode triggers (shared with Quick Export).
     let reencode_reasons = reencode_reasons_for(&meta, &settings, &crop_mode);
     let is_reencode_required = !reencode_reasons.is_empty();
     let reencode_verb = if reencode_reasons.len() == 1 {
@@ -404,7 +371,6 @@ pub fn ExportModal(
     };
     let reencode_reasons_str = reencode_reasons.join(", ");
 
-    // Auto-switch to accurate if tools require re-encode
     let current_mode = settings.mode.clone();
     let on_change = on_change_settings;
     let eff_settings = settings.clone();
@@ -424,7 +390,6 @@ pub fn ExportModal(
 
     let fps = if meta.fps > 0.0 { meta.fps } else { 30.0 };
     let keyframe_tolerance = (0.55 / fps).max(0.02);
-    // Keyframes from the Keyframes tool, otherwise from the automatic scan.
     let known_keyframes: &[f64] = if !meta.keyframes.is_empty() {
         &meta.keyframes
     } else {
@@ -468,7 +433,6 @@ pub fn ExportModal(
             "Variable frame rate (VFR) source.".to_string(),
         )
     } else if keyframes_pending {
-        // No advice until the keyframes are known (the scan runs in the background).
         (
             match settings.mode.as_str() {
                 "fast" => "fast",
@@ -558,7 +522,6 @@ pub fn ExportModal(
     } else {
         &settings.output_container
     };
-    // Shown name: the first clip's range (or clip name when enabled for separate files).
     let is_separate_mode = matches!(settings.multi_cut_mode.as_str(), "separate" | "separate_merge");
     let first_seg = active_segments.first();
     let first_range = first_seg.map(|s| (s.start, s.end));
@@ -574,8 +537,6 @@ pub fn ExportModal(
         use_clip_name_preview,
     );
     let display_output_filename = if settings.output_filename_pattern.is_empty() {
-        // Let the user clear the box completely; the placeholder shows the default name and the
-        // export falls back to it (resolve_filename_pattern) when the field is left empty.
         String::new()
     } else if is_default_output_name(&settings.output_filename_pattern) {
         default_output_filename.clone()
@@ -606,9 +567,6 @@ pub fn ExportModal(
     };
 
     let is_nvenc = settings.video_encoder.to_lowercase().contains("nvenc");
-    // Which option each dropdown should show. The exporter maps any preset name to the encoder's
-    // own vocabulary (medium -> p4 on NVENC, etc.), so here we only translate for display.
-    // Empty/unknown falls back to the balanced preset.
     let preset_sel: String = {
         let p = settings.preset.trim().to_lowercase();
         if is_nvenc {
@@ -640,8 +598,6 @@ pub fn ExportModal(
     } else {
         settings.output_container.clone()
     };
-    // Empty/unknown values (e.g. older saved settings) fall back to "normal", matching the
-    // backend CRF mapping, so the dropdown never silently shows the first option ("Low").
     let smart_quality_val: &str = match settings.smart_quality.as_str() {
         v @ ("low" | "normal" | "high" | "highest" | "ultra" | "lossless") => v,
         _ => "normal",
@@ -726,7 +682,6 @@ pub fn ExportModal(
         recent_job.as_ref().map(|j| j.output_file.as_str()).unwrap_or(""),
     );
 
-    // One colour per cutting mode: Lossless = accent, Smart = violet, Full re-encode = blue.
     let mode_color = |m: &str| -> &'static str {
         match m {
             "fast" => "rgb(var(--accent-400-rgb))",
@@ -748,14 +703,12 @@ pub fn ExportModal(
     let accurate_title_style = sel_title("accurate");
     let rec_color_style = format!("color: {};", mode_color(rec_mode));
 
-    // Show the source file's real extension, not ffprobe's demuxer list (e.g. "mov,mp4,m4a,3gp,3g2,mj2").
     let src_ext_label: String = Path::new(&meta.file_path)
         .extension()
         .and_then(|e| e.to_str())
         .map(|e| format!(".{}", e.to_lowercase()))
         .unwrap_or_else(|| "source format".to_string());
 
-    // WebM accepts only VP8/VP9/AV1 video and Opus/Vorbis audio; anything else makes ffmpeg fail.
     let out_ext: String = if container_sel == "original" {
         src_ext_label.trim_start_matches('.').to_string()
     } else {
@@ -1425,7 +1378,6 @@ pub fn ExportModal(
                             }
                         }
 
-                        // AUDIO EDGE FADE / DE-CLICK (available across Lossless, Smart, and Full)
                         if meta.has_audio && settings.audio_action != "mute" {
                             div { class: "border-t border-zinc-800" }
                             div { class: "space-y-1.5",
@@ -1957,8 +1909,6 @@ pub fn ExportModal(
                                 }
                             }
 
-                            // Source cover image: never copied into exports (it would become an extra
-                            // video track in MKV and breaks WebM/TS), so say what happens to it.
                             if meta.has_cover {
                                 p { class: "text-[11px] text-amber-300 leading-relaxed",
                                     if settings.embed_thumbnail {
@@ -2433,8 +2383,6 @@ pub fn ExportModal(
                         for preset in presets.read().iter() {
                             {
                                 let p = preset.clone();
-                                // Only the format and encoding: the video's own settings (color, crop,
-                                // tracks, folder, name) stay as they are.
                                 let p_settings = crate::components::quick_export::apply_preset_encoding(&settings, &p.settings);
                                 let p_id_star = p.id.clone();
                                 let p_id_del = p.id.clone();
@@ -2558,17 +2506,14 @@ mod tests {
 
     #[test]
     fn test_resolve_filename_pattern() {
-        // Default pattern
         assert_eq!(
             resolve_filename_pattern("{name}_cut", "C:/Videos/my_clip.mp4", 0, 1),
             "my_clip"
         );
-        // Default pattern with the cut range
         assert_eq!(
             resolve_output_name(DEFAULT_OUTPUT_NAME, "C:/Videos/my_clip.mp4", 0, 1, Some((70.0, 150.5))),
             "my_clip 00-01-10 - 00-02-30"
         );
-        // Empty or _cut legacy pattern
         assert_eq!(
             resolve_filename_pattern("", "my_clip.mp4", 0, 1),
             "my_clip"
@@ -2577,17 +2522,14 @@ mod tests {
             resolve_filename_pattern("_cut", "my_clip.mp4", 0, 1),
             "my_clip"
         );
-        // Custom name without {name}
         assert_eq!(
             resolve_filename_pattern("awesome_video", "my_clip.mp4", 0, 1),
             "awesome_video"
         );
-        // Custom name with accidentally typed extension
         assert_eq!(
             resolve_filename_pattern("awesome_video.mp4", "my_clip.mp4", 0, 1),
             "awesome_video"
         );
-        // Multi-segment export without {seq}
         assert_eq!(
             resolve_filename_pattern("custom_cut", "my_clip.mp4", 0, 3),
             "custom_cut_01"
@@ -2600,7 +2542,6 @@ mod tests {
             resolve_filename_pattern("custom_cut", "my_clip.mp4", 2, 3),
             "custom_cut_03"
         );
-        // Multi-segment export with explicit {seq}
         assert_eq!(
             resolve_filename_pattern("part_{seq}", "my_clip.mp4", 0, 3),
             "part_01"
@@ -2612,13 +2553,11 @@ mod tests {
     }
 }
 
-/// What went wrong, for the user: the clear message if there is one, else the best line of the log.
 pub fn readable_export_error(log: &str, output_file: &str) -> String {
     let container = std::path::Path::new(output_file).extension().and_then(|e| e.to_str()).unwrap_or("");
     crate::tools::video::explain_export_error(log, container).unwrap_or_else(|| short_export_error(log))
 }
 
-/// One readable line from an FFmpeg error log: the first line that says what went wrong.
 fn short_export_error(log: &str) -> String {
     const KEYS: [&str; 11] = [
         "error", "invalid", "cannot", "can't", "failed", "not found", "no such", "unable",

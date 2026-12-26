@@ -74,7 +74,6 @@ pub struct ShortcutAction {
 }
 
 pub const DEFAULT_SHORTCUT_ACTIONS: [ShortcutAction; 32] = [
-    // Playback
     ShortcutAction {
         id: "play_pause",
         name: "Play / Pause",
@@ -145,7 +144,6 @@ pub const DEFAULT_SHORTCUT_ACTIONS: [ShortcutAction; 32] = [
         description: "Jump forward 5s (L shuttle)",
         default_key: "L",
     },
-    // Editing
     ShortcutAction {
         id: "set_in_point",
         name: "Set In Point",
@@ -195,7 +193,6 @@ pub const DEFAULT_SHORTCUT_ACTIONS: [ShortcutAction; 32] = [
         description: "Capture high-res still frame at playhead",
         default_key: "Ctrl+Shift+S",
     },
-    // File
     ShortcutAction {
         id: "open_file",
         name: "Open Video File",
@@ -238,7 +235,6 @@ pub const DEFAULT_SHORTCUT_ACTIONS: [ShortcutAction; 32] = [
         description: "Open export options and cut dialog",
         default_key: "Ctrl+E",
     },
-    // Tools
     ShortcutAction {
         id: "toggle_queue",
         name: "Batch Job Queue",
@@ -274,7 +270,6 @@ pub const DEFAULT_SHORTCUT_ACTIONS: [ShortcutAction; 32] = [
         description: "View FFmpeg command history and copy CLI commands",
         default_key: "Ctrl+L",
     },
-    // View
     ShortcutAction {
         id: "zoom_in",
         name: "Zoom In",
@@ -320,7 +315,6 @@ pub const SHORTCUT_PRESETS: [PresetScheme; 1] = [
     },
 ];
 
-/// HybridCut's shortcut set (the only preset).
 pub fn get_preset_shortcuts(_preset_id: &str) -> HashMap<String, String> {
     DEFAULT_SHORTCUT_ACTIONS
         .iter()
@@ -419,16 +413,13 @@ pub fn get_active_shortcut(action_id: &str, custom_shortcuts: &HashMap<String, S
     String::new()
 }
 
-/// The user's saved shortcut changes, shared by the key handling, menus and tooltips.
 pub static CUSTOM_SHORTCUTS: GlobalSignal<HashMap<String, String>> =
     Signal::global(|| crate::state::load_settings().shortcuts);
 
-/// The current shortcut of an action, as shown in menus ("Ctrl+O"). Empty when unassigned.
 pub fn shortcut_label(action_id: &str) -> String {
     get_active_shortcut(action_id, &CUSTOM_SHORTCUTS.read())
 }
 
-/// A tooltip with the action's current shortcut: "Settings (Ctrl+,)".
 pub fn with_shortcut(text: &str, action_id: &str) -> String {
     match shortcut_label(action_id) {
         key if key.is_empty() => text.to_string(),
@@ -436,7 +427,6 @@ pub fn with_shortcut(text: &str, action_id: &str) -> String {
     }
 }
 
-/// [built-in key, current key] for every action, as assets/shortcuts.js expects it.
 pub fn shortcut_pairs(custom_shortcuts: &HashMap<String, String>) -> Vec<[String; 2]> {
     DEFAULT_SHORTCUT_ACTIONS
         .iter()

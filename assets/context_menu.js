@@ -1,6 +1,3 @@
-// Global themed right-click context menu for all text/number inputs, textareas, and selected text.
-// Uses HybridCut's native Rust clipboard bridge (window.__hcClipboardCopy / __hcClipboardRequestPaste)
-// with automatic fallback to navigator.clipboard so Cut/Copy/Paste work reliably in WebView2 without prompts.
 (function () {
     if (window.__hcContextMenuInstalled) return;
     window.__hcContextMenuInstalled = true;
@@ -12,7 +9,7 @@
 
     let menuEl = null;
     let targetEl = null;
-    let savedSelection = null; // { start, end } for editable controls, or null
+    let savedSelection = null;
     let pendingPasteTarget = null;
     let pendingPasteSel = null;
 
@@ -51,7 +48,6 @@
                 return { text, start, end, hasSelection: end > start };
             } catch (_) {}
         }
-        // Fallback for <input type="number"> or contenteditable
         const selText = (window.getSelection && window.getSelection().toString()) || '';
         const val = el.value != null ? String(el.value) : '';
         if (selText.length > 0) {
@@ -90,7 +86,6 @@
         el.focus();
 
         if (el.tagName === 'INPUT' && (el.getAttribute('type') || '').toLowerCase() === 'number') {
-            // For number inputs, strip commas/whitespace so numeric values paste cleanly.
             const cleaned = text.trim().replace(/,/g, '');
             const prev = el.value != null ? String(el.value) : '';
             const selected = (window.getSelection && window.getSelection().toString()) || '';
@@ -105,7 +100,6 @@
             const end = sel && typeof sel.end === 'number' ? sel.end : start;
             try { el.setSelectionRange(start, end); } catch (_) {}
 
-            // Prefer execCommand('insertText') to preserve native undo history when available.
             let inserted = false;
             try {
                 inserted = document.execCommand('insertText', false, text);
@@ -117,7 +111,6 @@
                 const caret = start + text.length;
                 try { el.setSelectionRange(caret, caret); } catch (_) {}
             } else {
-                // Ensure Dioxus listeners always observe the updated value.
                 el.dispatchEvent(new Event('input', { bubbles: true }));
             }
             return;
@@ -130,7 +123,6 @@
         }
     }
 
-    // Called by Rust IPC when native clipboard text is ready.
     window.__hcApplyClipboardPaste = function (text) {
         const el = pendingPasteTarget;
         const sel = pendingPasteSel;
@@ -212,7 +204,6 @@
         menuEl.id = 'hc-input-ctx-menu';
         menuEl.setAttribute('role', 'menu');
         menuEl.style.display = 'none';
-        // Prevent menu clicks from stealing focus from inputs (important for inputs that commit on blur).
         menuEl.addEventListener('mousedown', function (e) {
             e.preventDefault();
             e.stopPropagation();
@@ -301,8 +292,6 @@
         const selInfo = getSelectionInfo(el);
 
         if (!editable && !selInfo.hasSelection) {
-            // Suppress WebView2's built-in browser menu (Back/Refresh/Print/Inspect)
-            // without stopping propagation so app-specific right-click actions still work.
             e.preventDefault();
             hideMenu();
             return;
@@ -317,9 +306,6 @@
         if (editable) {
             const isReadOnly = Boolean(el.readOnly || el.disabled);
             const hasValue = el.value != null ? String(el.value).length > 0 : (el.textContent || '').length > 0;
-            // For number inputs with a value but no drag-selection, allow Copy of the value too?
-            // Keep standard behavior: Cut/Copy require a selection (or user can Select All first),
-            // except if right-clicking a number input where selection offsets aren't exposed, allow Copy when value exists.
             const isNumberInput = el.tagName === 'INPUT' && (el.getAttribute('type') || '').toLowerCase() === 'number';
             const canCopy = selInfo.hasSelection || (isNumberInput && hasValue);
             const canCut = !isReadOnly && canCopy;

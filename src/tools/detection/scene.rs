@@ -10,23 +10,20 @@ use crate::time_utils::format_timecode;
 use crate::tools::modal::{Row, Slider, ToolProgressBar};
 
 pub(super) const CLIP_PALETTE: [&str; 10] = [
-    "#e2ff22", // Yellow
-    "#00f0ff", // Cyan
-    "#ff0055", // Magenta
-    "#39ff14", // Lime
-    "#ff6600", // Orange
-    "#b026ff", // Violet
-    "#ff4d6d", // Coral
-    "#38bdf8", // Sky
-    "#fbbf24", // Amber
-    "#2dd4bf", // Teal
+    "#e2ff22",
+    "#00f0ff",
+    "#ff0055",
+    "#39ff14",
+    "#ff6600",
+    "#b026ff",
+    "#ff4d6d",
+    "#38bdf8",
+    "#fbbf24",
+    "#2dd4bf",
 ];
 
-/// Smaller changes than this are not scene changes, and the slider starts here.
 const LOWEST_SCORE: f64 = 0.05;
 
-/// Start and end of every scene. `changes`: time and score (0 to 1) of every change the scan
-/// found, in order; only those above `sensitivity` count. Empty when there is no scene change.
 fn scenes_from_changes(changes: &[(f64, f64)], sensitivity: f64, total_duration: f64) -> Vec<(f64, f64)> {
     let mut edges = vec![0.0];
     for (time, score) in changes {
@@ -41,13 +38,11 @@ fn scenes_from_changes(changes: &[(f64, f64)], sensitivity: f64, total_duration:
     edges.windows(2).map(|w| (w[0], w[1])).collect()
 }
 
-/// The number after `key` in a line of FFmpeg output.
 pub(super) fn number_after(line: &str, key: &str) -> Option<f64> {
     let rest = &line[line.find(key)? + key.len()..];
     rest.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect::<String>().parse().ok()
 }
 
-/// Ends a running scan.
 pub fn stop_scan(cancelled: &AtomicBool, child_pid: &AtomicU32) {
     cancelled.store(true, Ordering::Relaxed);
     let pid = child_pid.swap(0, Ordering::Relaxed);
@@ -69,9 +64,6 @@ pub fn stop_scan(cancelled: &AtomicBool, child_pid: &AtomicU32) {
     crate::media::taskbar::clear();
 }
 
-/// Reads the entire video once and returns every change of picture above LOWEST_SCORE, with its
-/// score, so the sensitivity can be changed afterwards without a new scan. None: cancelled.
-/// `so_far` gets what is found while the scan runs.
 async fn scan_changes(
     path: String,
     duration: f64,
@@ -96,7 +88,7 @@ async fn scan_changes(
     let mut cmd = Command::new(&ffmpeg);
     #[cfg(windows)]
     {
-        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        cmd.creation_flags(0x08000000);
     }
     cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = match cmd.spawn() {
@@ -130,7 +122,6 @@ async fn scan_changes(
         })
     });
 
-    // Two lines for every change: its time, then its score.
     let mut changes = Vec::new();
     let mut time = None;
     let mut shown = std::time::Instant::now();
@@ -145,14 +136,12 @@ async fn scan_changes(
                         } else if let (Some(t), Some(score)) = (time, number_after(&line, "scene_score=")) {
                             changes.push((t, score));
                             time = None;
-                            // At most 10 times per second: a busy video can have thousands.
                             if shown.elapsed().as_millis() >= 100 {
                                 shown = std::time::Instant::now();
                                 so_far.set(changes.clone());
                             }
                         }
                     }
-                    // Only when everything is read: no change at the end can be missed.
                     _ => break,
                 },
                 Some(sec) = prog_rx.recv() => {
@@ -199,7 +188,6 @@ pub fn SceneDetectModal(
     let mut is_scanning = use_signal(|| false);
     let mut progress = use_signal(|| 0.0f64);
     let mut so_far = use_signal(Vec::<(f64, f64)>::new);
-    // Every change in the video, once it has been scanned.
     let mut changes = use_signal(|| None::<Vec<(f64, f64)>>);
     let mut error_msg = use_signal(|| None::<String>);
 
@@ -321,7 +309,6 @@ pub fn SceneDetectModal(
                     } else if let Some(err) = error_msg.read().as_ref() {
                         p { class: "text-xs text-rose-300 select-text", "{err}" }
                     } else if scanned {
-                        // Always the same height: the slider must not move away while it is dragged.
                         div { class: "border border-zinc-800 rounded-md divide-y divide-zinc-800 overflow-y-auto text-xs tabular-nums", style: "height: 224px;",
                             if count == 0 {
                                 p { class: "px-4 py-2 text-zinc-400", "No scene changes found. Try a lower number." }

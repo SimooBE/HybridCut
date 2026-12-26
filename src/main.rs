@@ -29,15 +29,6 @@ fn load_app_window_icon() -> Option<dioxus::desktop::tao::window::Icon> {
 fn configure_webview2_browser_args() {
     #[cfg(target_os = "windows")]
     {
-        // Ensure WebView2 audio playback and local loopback media streaming work reliably
-        // across Windows audio APOs (e.g. Realtek/Nahimic) and Edge WebView2 156+ updates:
-        // - AudioServiceSandbox / AudioServiceOutOfProcess / RendererAppContainer: prevents
-        //   WASAPI / MediaFoundation audio renderer hangs that stall paused seeks and force
-        //   delayed video-only fallback playback.
-        // - LocalNetworkAccessChecks / BlockInsecurePrivateNetworkRequests: allows <video>
-        //   and scrub frame <img> requests from dioxus.index.html to 127.0.0.1 media server.
-        // - msWebOOUI,msPdfOOUI,msSmartScreenProtection: preserves wry's default flags when
-        //   Chromium merges --disable-features switches.
         const REQUIRED_ARGS: &str = "--autoplay-policy=no-user-gesture-required --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,AudioServiceSandbox,AudioServiceOutOfProcess,RendererAppContainer,LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests";
         match std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") {
             Ok(existing) if !existing.trim().is_empty() => {
@@ -55,8 +46,6 @@ fn configure_webview2_browser_args() {
     }
 }
 
-/// The app keeps its files in APPDATA (settings) and LOCALAPPDATA (caches, updates). Other systems
-/// don't have those, so they point to the user's own folders there.
 #[cfg(not(windows))]
 fn set_app_folders() {
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
@@ -79,8 +68,6 @@ fn set_app_folders() {
     }
 }
 
-/// WebKitGTK's DMABUF renderer needs a real graphics card. In a virtual machine the processor does its
-/// work (almost twice the load while a video plays), and with NVIDIA's driver the window can stay blank.
 #[cfg(target_os = "linux")]
 fn configure_webkit() {
     let nvidia = std::path::Path::new("/proc/driver/nvidia/version").exists();
@@ -89,7 +76,6 @@ fn configure_webkit() {
     }
 }
 
-/// False in virtual machines and on systems without a graphics driver.
 #[cfg(target_os = "linux")]
 fn has_real_graphics_card() -> bool {
     const VIRTUAL: &[&str] = &[
@@ -107,7 +93,6 @@ fn has_real_graphics_card() -> bool {
 }
 
 fn main() {
-    // First: everything below reads these folders.
     #[cfg(not(windows))]
     set_app_folders();
     #[cfg(target_os = "linux")]
@@ -115,10 +100,8 @@ fn main() {
     applog::init();
     configure_webview2_browser_args();
 
-    // Start zero-latency local HTTP media server
     media::server::start_streaming_server();
 
-    // Register project file associations (.hcut and .hybridcut) so Windows Explorer uses the HybridCut icon
     #[cfg(target_os = "windows")]
     {
         std::thread::spawn(|| {
@@ -129,8 +112,6 @@ fn main() {
     let was_maximized = state::load_window_state().maximized;
     let initial_settings = state::load_settings();
 
-    // Updates: a downloaded newer version is installed now when auto update is on (HybridCut
-    // restarts by itself); leftovers of already installed versions are removed.
     updater::clean_old_updates();
     if initial_settings.auto_update {
         if let Some((version, dir)) = updater::pending_update().filter(|_| updater::CAN_INSTALL) {
@@ -161,8 +142,8 @@ fn main() {
             extern "system" {
                 fn GetSystemMetrics(nIndex: i32) -> i32;
             }
-            let sw = unsafe { GetSystemMetrics(0) }; // SM_CXSCREEN
-            let sh = unsafe { GetSystemMetrics(1) }; // SM_CYSCREEN
+            let sw = unsafe { GetSystemMetrics(0) };
+            let sh = unsafe { GetSystemMetrics(1) };
             if sw > 0 && sh > 0 {
                 let x = ((sw - 1280) / 2).max(0);
                 let y = ((sh - 800) / 2).max(0);
@@ -171,9 +152,7 @@ fn main() {
         }
     }
 
-    // Applied in the page head so the saved accent is there before the first paint (no default-color flash).
     let initial_accent = initial_settings.accent_color.clone();
-    // Linux fonts are wider: at the default window size the player's buttons need this room.
     let css = if cfg!(target_os = "linux") {
         concat!(
             include_str!("../assets/style.css"),
@@ -197,8 +176,6 @@ fn main() {
     let server_port = media::server::SERVER_PORT.load(std::sync::atomic::Ordering::SeqCst);
 
     let cfg = Config::new()
-        // The close button only hides the window; App decides whether to really quit
-        // (it asks first when the project has unsaved changes).
         .with_close_behaviour(dioxus::desktop::WindowCloseBehaviour::LastWindowHides)
         .with_menu(None)
         .with_background_color(bg_color)
@@ -272,7 +249,6 @@ html.light, html.light body {{
     transition: left 300ms cubic-bezier(0.4, 0, 0.2, 1), background-color 150ms ease, color 150ms ease !important;
 }}
 {}
-/* Color Grading Studio Styling */
 #hybridcut-color-deck {{
     position: fixed !important;
     z-index: 9999 !important;

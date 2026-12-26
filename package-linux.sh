@@ -1,10 +1,4 @@
 #!/usr/bin/env bash
-# Makes the Linux release files:
-#   HybridCut-linux-x64.deb      Ubuntu 22.04+, Debian 12+, Linux Mint 21+
-#   HybridCut-linux-x64.tar.gz   other distributions
-#
-# Needs Rust, patchelf, dpkg-deb, curl and the build packages listed in README.md.
-# With cargo-zigbuild installed, the result also runs on systems older than this one.
 set -euo pipefail
 cd "$(dirname "$0")"
 

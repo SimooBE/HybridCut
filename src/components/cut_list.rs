@@ -57,7 +57,6 @@ fn CutCard(
     };
 
     let in_str = format_timecode(seg.start, true);
-    // The clip's last frame (the clip ends one frame after it).
     let out_str = format_timecode((seg.end - 1.0 / safe_fps).max(seg.start), true);
     let dur_str = format_compact_timecode(duration);
 
@@ -68,13 +67,11 @@ fn CutCard(
         _ => 1.0,
     };
     let is_times = extension_unit.read().as_str() == "times";
-    // Length of the content that repeats (the original clip, if it was looped before).
     let loop_len = match (seg.loop_start, seg.loop_end) {
         (Some(a), Some(b)) if b > a => b - a,
         _ => (seg.end - seg.start).max(0.0),
     };
     let extension_seconds = if is_times {
-        // "3 times" = the clip plays 3 times in total.
         ext_amount_num * loop_len - (seg.end - seg.start)
     } else {
         ext_amount_num * ext_multiplier
@@ -603,7 +600,6 @@ pub fn CutList(
     on_save_project: EventHandler<()>,
 ) -> Element {
     let safe_fps = if fps <= 0.0 { 30.0 } else { fps };
-    // Save Project lives in File > Save Project (Ctrl+S); the panel button was a duplicate.
     let _ = (&on_save_project, is_dirty);
     let total_duration: f64 = segments.iter().map(|s| (s.end - s.start).max(0.0)).sum();
     let total_duration_str = format_timecode(total_duration, false);
@@ -618,7 +614,6 @@ pub fn CutList(
     let mut extension_unit = use_signal(|| "seconds".to_string());
     let dragged_idx = use_signal(|| Option::<usize>::None);
 
-    // Close the color picker if the window loses focus, moves, or resizes.
     dioxus::desktop::use_wry_event_handler(move |event, _| {
         if let dioxus::desktop::tao::event::Event::WindowEvent { event, .. } = event {
             if matches!(
@@ -633,7 +628,6 @@ pub fn CutList(
         }
     });
 
-    // Also close when clicking the native Windows titlebar / border.
     #[cfg(target_os = "windows")]
     {
         use_future(move || async move {
@@ -653,7 +647,6 @@ pub fn CutList(
         });
     }
 
-    // Close the color picker if the sidebar collapses.
     use_effect(use_reactive((&is_collapsed,), move |(collapsed,)| {
         if collapsed && color_picker_segment_id.read().is_some() {
             color_picker_segment_id.set(None);
@@ -715,11 +708,8 @@ pub fn CutList(
                                 stroke_width: "16",
                                 stroke_linecap: "round",
                                 stroke_linejoin: "round",
-                                // Board, open at the top where the clip sits
                                 path { d: "M80 64.34A24 24 0 0 0 60 88V188A24 24 0 0 0 84 212H172A24 24 0 0 0 196 188V88A24 24 0 0 0 176 64.34" }
-                                // Clip
                                 rect { x: "96", y: "42", width: "64", height: "36", rx: "14" }
-                                // Lines
                                 path { d: "M96 128H160M96 168H136" }
                             }
                         }

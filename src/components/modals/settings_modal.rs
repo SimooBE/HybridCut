@@ -256,7 +256,6 @@ pub fn SettingsModal(
                                     },
                                     accent_color: accent_color.read().clone(),
                                     on_change_accent_color: move |hex: String| {
-                                        // Colors too dark to see on the dark UI are brightened.
                                         let hex = crate::state::ensure_visible_accent(&hex);
                                         accent_color.set(hex.clone());
                                         let _ = eval(&format!("if (window.__applyAccentColor) window.__applyAccentColor({:?});", hex));
@@ -264,7 +263,6 @@ pub fn SettingsModal(
                                     zoom: *zoom.read(),
                                     on_change_zoom: move |factor: f64| {
                                         zoom.set(factor);
-                                        // Same window zoom the app uses (a page zoom here would apply on top of it).
                                         dioxus::desktop::window().set_zoom_level(factor);
                                     },
                                 }

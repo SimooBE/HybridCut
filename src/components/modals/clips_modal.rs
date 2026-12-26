@@ -12,13 +12,10 @@ pub enum ClipsModalTab {
     Random,
 }
 
-/// What the user typed, as a number. 0 when it isn't one.
 fn number(text: &str) -> f64 {
     text.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0).unwrap_or(0.0)
 }
 
-/// How many clips of `length` fit in `range`, and the length of the last one. A rest of 0.05
-/// seconds or less gets no clip of its own.
 fn pieces(range: f64, length: f64) -> (usize, f64) {
     if range <= 0.0 || length <= 0.0 {
         return (0, 0.0);
@@ -32,13 +29,11 @@ fn pieces(range: f64, length: f64) -> (usize, f64) {
     }
 }
 
-/// Small number field with up and down buttons.
 #[component]
 pub fn NumberField(value: Signal<String>, step: f64, min: f64) -> Element {
     let mut value = value;
     let mut change = move |by: f64| {
         let now = value.read().trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite()).unwrap_or(0.0);
-        // Rounded: 0.1 + 0.05 would be shown as 0.15000000000000002.
         let next = (((now + by) * 1000.0).round() / 1000.0 + 0.0).max(min);
         value.set(next.to_string());
     };
@@ -89,7 +84,6 @@ pub fn ClipsModal(
     let mut active_tab = use_signal(|| ClipsModalTab::Duration);
     let tab = *active_tab.read();
 
-    // What to divide: "full" (the entire video) or "active" (only the active clip).
     let mut scope = use_signal(|| "full".to_string());
     let active_clip = segments
         .iter()
@@ -102,7 +96,7 @@ pub fn ClipsModal(
     let range = (range_end - range_start).max(0.1);
 
     let duration_amount = use_signal(|| "30".to_string());
-    let mut duration_unit = use_signal(|| "seconds".to_string()); // "seconds" | "minutes" | "hours"
+    let mut duration_unit = use_signal(|| "seconds".to_string());
     let clip_length = number(&duration_amount.read())
         * match duration_unit.read().as_str() {
             "hours" => 3600.0,
@@ -111,10 +105,9 @@ pub fn ClipsModal(
         };
 
     let size_amount = use_signal(|| "25".to_string());
-    let mut size_unit = use_signal(|| "MB".to_string()); // "MB" | "GB"
+    let mut size_unit = use_signal(|| "MB".to_string());
     let target_bytes = number(&size_amount.read())
         * if *size_unit.read() == "GB" { 1024.0 * 1024.0 * 1024.0 } else { 1024.0 * 1024.0 };
-    // The same estimate the clips are made with: the average size per second, 2% for the container.
     let size_length = if metadata.file_size == 0 || metadata.duration <= 0.0 || target_bytes <= 0.0 {
         0.0
     } else {
@@ -125,7 +118,7 @@ pub fn ClipsModal(
     let num_clips_count = number(&num_clips.read()) as usize;
 
     let random_count = use_signal(|| "5".to_string());
-    let mut random_type = use_signal(|| "fixed".to_string()); // "fixed" | "range"
+    let mut random_type = use_signal(|| "fixed".to_string());
     let random_length = use_signal(|| "5".to_string());
     let random_min = use_signal(|| "3".to_string());
     let random_max = use_signal(|| "8".to_string());
@@ -140,7 +133,6 @@ pub fn ClipsModal(
         (from, number(&random_max.read()).max(from))
     };
 
-    // How many clips the button makes (0: something is missing) and the line next to it.
     let (count, summary) = match tab {
         ClipsModalTab::Duration => {
             let (count, last) = pieces(range, clip_length);
@@ -227,7 +219,6 @@ pub fn ClipsModal(
                     }
                 }
 
-                // Same height on every tab, so the window does not jump.
                 div { class: "p-5 overflow-y-auto", style: "min-height: 228px;",
                     div { class: "border border-zinc-800 rounded-md divide-y divide-zinc-800",
                         if tab != ClipsModalTab::Random {
@@ -334,7 +325,7 @@ mod tests {
     fn test_pieces() {
         assert_eq!(pieces(120.0, 30.0), (4, 30.0));
         assert_eq!(pieces(20.0, 30.0), (1, 20.0));
-        assert_eq!(pieces(100.03, 25.0), (4, 25.0)); // too short a rest for its own clip
+        assert_eq!(pieces(100.03, 25.0), (4, 25.0));
         let (count, last) = pieces(100.0, 30.0);
         assert_eq!(count, 4);
         assert!((last - 10.0).abs() < 1e-6);

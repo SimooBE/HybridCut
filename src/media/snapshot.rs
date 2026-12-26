@@ -8,7 +8,6 @@ pub struct FrameSnapshotOptions {
     pub format: Option<String>,
     pub output_path: Option<String>,
     pub copy_to_clipboard: Option<bool>,
-    /// JPEG quality in percent (50-100). Ignored for PNG.
     #[serde(default)]
     pub jpeg_quality: Option<u32>,
 }
@@ -24,7 +23,6 @@ pub struct FrameSnapshotResult {
     pub preview_data_url: Option<String>,
 }
 
-/// Captures a single high-resolution/lossless frame at specified timestamp and saves it beside the video file.
 pub fn capture_frame(options: FrameSnapshotOptions) -> Result<FrameSnapshotResult, String> {
     if options.video_path.is_empty() || !Path::new(&options.video_path).exists() {
         return Err(format!("Video file does not exist: {}", options.video_path));
@@ -59,8 +57,6 @@ pub fn capture_frame(options: FrameSnapshotOptions) -> Result<FrameSnapshotResul
         "scale='if(gt(sar,0),if(gt(abs(sar-1),0.001),max(2,round(iw*sar/2)*2),iw),iw)':ih{},setsar=1",
         colors.still_options()
     );
-    // PNG stores the video's brightness curve too. Players show video like any other picture on
-    // screen (sRGB), so label it that way or some viewers shift the colors.
     frame_vf.push_str(",setparams=color_trc=iec61966-2-1");
     if colors.hdr.is_some() {
         frame_vf.push_str(":color_primaries=bt709");
@@ -68,7 +64,6 @@ pub fn capture_frame(options: FrameSnapshotOptions) -> Result<FrameSnapshotResul
 
     let ffmpeg_bin = crate::media::bin_resolver::resolve_binary("ffmpeg");
     let mut args = vec!["-y".to_string(), "-hide_banner".to_string()];
-    // The frame on screen, not the next one.
     let (seek, seek_vf) = crate::media::frame_time::seek_to_shown_frame(&options.video_path, options.time_sec);
     frame_vf.insert_str(0, &seek_vf);
     args.extend(seek);
@@ -80,7 +75,6 @@ pub fn capture_frame(options: FrameSnapshotOptions) -> Result<FrameSnapshotResul
         "-vframes".to_string(),
         "1".to_string(),
         "-q:v".to_string(),
-        // ffmpeg's JPEG scale: 2 = best, 31 = worst. 100% -> 2, 95% -> 3, 50% -> 16.
         {
             let pct = options.jpeg_quality.unwrap_or(95).clamp(50, 100);
             (2 + ((100 - pct) * 29 + 50) / 100).to_string()
@@ -101,7 +95,7 @@ pub fn capture_frame(options: FrameSnapshotOptions) -> Result<FrameSnapshotResul
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        cmd.creation_flags(0x08000000);
     }
 
     let output = match cmd.args(&args).output() {

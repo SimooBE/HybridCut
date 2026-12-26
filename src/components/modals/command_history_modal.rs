@@ -8,13 +8,11 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-/// A history line: one command, or all steps of one export.
 enum HistoryItem {
     Single(FfmpegCommandEntry),
     Group { id: String, label: String, steps: Vec<FfmpegCommandEntry> },
 }
 
-/// Newest first; the steps of one export become one group (steps in run order).
 fn group_commands(list: &[FfmpegCommandEntry]) -> Vec<HistoryItem> {
     let mut counts: HashMap<String, usize> = HashMap::new();
     for c in list {
@@ -53,7 +51,6 @@ struct RunNotice {
 
 type PendingRun = Option<(String, Vec<RunStep>, RunCheck)>;
 
-/// Checks the steps first: missing files or an existing output file are asked about.
 fn start_run(
     label: String,
     steps: Vec<RunStep>,
@@ -127,18 +124,15 @@ fn CommandRow(
     cmd: FfmpegCommandEntry,
     is_copied: bool,
     on_copy: EventHandler<FfmpegCommandEntry>,
-    /// The user's edited command, if changed (kept by the history window).
     #[props(default)]
     edit: Option<String>,
     on_edit: EventHandler<(String, Option<String>)>,
-    /// Shows Run in the editor (standalone commands, not steps of an export).
     #[props(default)]
     can_run: bool,
     #[props(default)]
     run_disabled: bool,
     #[props(default)]
     on_run: EventHandler<()>,
-    /// Step inside an export group.
     #[props(default)]
     indent: bool,
 ) -> Element {
@@ -158,8 +152,6 @@ fn CommandRow(
         "px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5 cursor-pointer text-zinc-300 hover:text-white bg-zinc-800 hover:bg-zinc-700"
     };
 
-    // Double-click a row to edit its command (for copying a changed version; the history keeps
-    // the original).
     let mut editing = use_signal(|| false);
     let text = edit.clone().unwrap_or_else(|| cmd.command.clone());
     let is_edited = text != cmd.command;
@@ -168,7 +160,6 @@ fn CommandRow(
 
     let mut cmd_for_click = cmd.clone();
     cmd_for_click.command = text.clone();
-    // Steps of an export are indented under it.
     let row_style = if indent { "padding-left: 3.5rem;" } else { "" };
 
     rsx! {
@@ -234,7 +225,6 @@ fn CommandRow(
                             autofocus: true,
                             value: "{text}",
                             oninput: move |e| on_edit.call((edit_id.clone(), Some(e.value()))),
-                            // Esc closes the editor, not the whole window.
                             onkeydown: move |e: KeyboardEvent| {
                                 e.stop_propagation();
                                 if e.key() == Key::Escape {
@@ -361,7 +351,6 @@ pub fn CommandHistoryModal(on_close: EventHandler<()>) -> Element {
     let mut copied_latest = use_signal(|| false);
     let mut copied_all = use_signal(|| false);
     let copied_individual_id = use_signal(|| None::<String>);
-    // Edited commands (by command id), open export groups, and the current run.
     let edits = use_signal(HashMap::<String, String>::new);
     let mut expanded = use_signal(HashSet::<String>::new);
     let running = use_signal(|| None::<Arc<AtomicBool>>);
@@ -382,7 +371,6 @@ pub fn CommandHistoryModal(on_close: EventHandler<()>) -> Element {
         edits.set(map);
     };
 
-    // Reactive polling loop while modal is open to track live command updates
     use_future(move || async move {
         let mut last_ver = get_command_history_version();
         loop {
@@ -802,7 +790,6 @@ pub fn CommandHistoryModal(on_close: EventHandler<()>) -> Element {
                                                         }
                                                         div { class: "flex justify-end gap-1",
                                                             onclick: move |e| e.stop_propagation(),
-                                                            // Copy all steps, in order (with your edits)
                                                             button {
                                                                 r#type: "button",
                                                                 title: if group_copied { "Copied" } else { "Copy all steps" },
@@ -833,7 +820,6 @@ pub fn CommandHistoryModal(on_close: EventHandler<()>) -> Element {
                                                                     }
                                                                 }
                                                             }
-                                                            // Run all steps (with your edits)
                                                             button {
                                                                 r#type: "button",
                                                                 disabled: is_running,
@@ -896,7 +882,6 @@ pub fn CommandHistoryModal(on_close: EventHandler<()>) -> Element {
                 }
             }
 
-            // Before a run: missing files, or an output file that would be replaced
             if let Some((label, steps, check)) = pending_run.read().clone() {
                 div {
                     class: "fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4",

@@ -1,8 +1,3 @@
-//! Runs commands from the command history again (one command, or every step of an export), after
-//! the user edited them. Only FFmpeg and ffprobe run, with HybridCut's own copies, and never through
-//! a shell: a command is split into arguments and started directly, so `&&`, `|`, `>` and the like
-//! are refused instead of doing anything.
-
 use crate::media::command_log::{self, FfmpegCommandEntry, HelperFile};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -12,14 +7,11 @@ use std::sync::Arc;
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunStep {
     pub title: String,
-    /// "ffmpeg" or "ffprobe"
     pub program: String,
     pub args: Vec<String>,
     pub helper_files: Vec<HelperFile>,
 }
 
-/// Splits a command line the way the history writes it: spaces separate arguments, "double
-/// quotes" group them, and \" inside quotes is a quote. Refuses shell operators outside quotes.
 pub fn parse_command(text: &str) -> Result<(String, Vec<String>), String> {
     let text = text.trim();
     if text.is_empty() {
@@ -82,9 +74,7 @@ pub fn parse_command(text: &str) -> Result<(String, Vec<String>), String> {
     Ok((program, tokens[1..].to_vec()))
 }
 
-/// "ffmpeg" / "ffprobe" for a program name or path (with or without .exe), else None.
 fn program_name(first: &str) -> Option<String> {
-    // Both slash kinds, so a Windows path also works on Mac and Linux.
     let base = first
         .trim_matches('"')
         .rsplit(['/', '\\'])
@@ -98,7 +88,6 @@ fn program_name(first: &str) -> Option<String> {
     }
 }
 
-/// The step for a history entry, using `edited` when the user changed the command.
 pub fn step_from_entry(entry: &FfmpegCommandEntry, edited: Option<&str>) -> Result<RunStep, String> {
     let title = entry.tool_name.clone().unwrap_or_else(|| entry.tool.clone());
     let (program, args) = match edited {
@@ -116,7 +105,6 @@ pub fn step_from_entry(entry: &FfmpegCommandEntry, edited: Option<&str>) -> Resu
     Ok(RunStep { title, program, args, helper_files: entry.helper_files.clone() })
 }
 
-/// The file a step writes: its last argument, unless that's an option or a pipe.
 pub fn step_output(step: &RunStep) -> Option<String> {
     if step.program != "ffmpeg" {
         return None;
@@ -129,20 +117,16 @@ pub fn step_output(step: &RunStep) -> Option<String> {
     Some(last.clone())
 }
 
-/// Options that take no value, so an argument after them is not their value.
 fn is_flag(opt: &str) -> bool {
     matches!(opt, "-y" | "-n" | "-hide_banner" | "-an" | "-vn" | "-sn" | "-dn" | "-copyts" | "-shortest" | "-nostdin" | "-nostats")
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RunCheck {
-    /// Input files that don't exist and that no earlier step creates.
     pub missing: Vec<String>,
-    /// The final output file, when it already exists (it will be replaced).
     pub overwrite: Option<String>,
 }
 
-/// Checks the steps before running them.
 pub fn check_steps(steps: &[RunStep]) -> RunCheck {
     let mut created: Vec<String> = Vec::new();
     let mut check = RunCheck::default();
@@ -181,9 +165,6 @@ fn norm(p: &str) -> String {
     p.replace('/', "\\").to_lowercase()
 }
 
-/// Runs the steps in order and stops at the first failure. Each step shows in the command history
-/// (grouped under `label`). Temporary files made along the way are removed afterwards; the final
-/// output is kept. Returns the final output path, if any.
 pub fn run_steps(label: &str, steps: Vec<RunStep>, stop: Arc<AtomicBool>) -> Result<Option<String>, String> {
     let _group = command_log::GroupGuard::begin(label.to_string());
     let temp_dir = norm(&std::env::temp_dir().to_string_lossy());
@@ -242,7 +223,6 @@ fn run_one(step: &RunStep, output: Option<String>, stop: &Arc<AtomicBool>) -> Re
             return Err(msg);
         }
     };
-    // Read the log on another thread so a full pipe never blocks FFmpeg.
     let mut stderr = child.stderr.take();
     let reader = std::thread::spawn(move || {
         let mut text = String::new();
@@ -299,7 +279,6 @@ mod tests {
         assert!(parse_command("ffmpeg -i a.mp4 b.mp4 > log.txt").is_err());
         assert!(parse_command("cmd /c dir").is_err());
         assert!(parse_command("ffmpeg -i a.mp4\nffmpeg -i b.mp4").is_err());
-        // Inside quotes they are just characters.
         assert!(parse_command(r#"ffmpeg -i "a & b.mp4" out.mp4"#).is_ok());
     }
 

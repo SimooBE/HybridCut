@@ -2,9 +2,6 @@ use dioxus::prelude::*;
 use crate::state::VideoMetadata;
 use crate::time_utils::{format_timecode, parse_timecode};
 
-/// Editable playhead time + frame display (click to type a time or frame and jump there).
-/// Lives in the left side of the player's transport bar. timeline.js keeps the values live
-/// through the `timeline-hud-timecode` / `timeline-hud-frame` element IDs.
 #[component]
 pub fn PlayheadHud(
     #[props(default)]

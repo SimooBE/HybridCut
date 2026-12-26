@@ -10,7 +10,7 @@ pub fn RemoveClipsModal(
     on_close: EventHandler<()>,
     on_remove_segments: EventHandler<Vec<String>>,
 ) -> Element {
-    let mut mode = use_signal(|| "selected".to_string()); // "selected" | "short"
+    let mut mode = use_signal(|| "selected".to_string());
     let mut frame_threshold = use_signal(|| 5usize);
     let mut frame_input = use_signal(|| "5".to_string());
 

@@ -20,12 +20,6 @@ const CORS_HEADERS: &str = concat!(
     "Access-Control-Max-Age: 86400\r\n",
 );
 
-// Scale to square pixels (SAR 1:1) using display dimensions (iw * sar : ih) so anamorphic
-// streams and MJPEG scrub preview frames render at the exact same aspect ratio in HTML5 <video>/<img>.
-/// TS/VOB/MPG seek by timestamp search, not to a keyframe. A plain -ss there often lands just
-/// after the keyframe, so ffmpeg could only start at the next keyframe (up to a GOP late).
-/// For those files, seek this many seconds early and let ffmpeg decode up to the exact time
-/// (input -ss `time - pre_roll`, then output -ss `pre_roll`). 0 for other files.
 pub(super) fn seek_pre_roll(file_path: &str, time_sec: f64) -> f64 {
     let timestamp_seek = std::path::Path::new(file_path)
         .extension()
@@ -84,7 +78,6 @@ fn build_stream_ffmpeg_args(
         args.extend(["-map".into(), "0:v:0?".into()]);
     }
     if has_audio {
-        // The audio track picked in the player (0 = first).
         args.extend(["-map".into(), format!("0:a:{}?", audio_track)]);
     }
 
@@ -118,9 +111,6 @@ fn build_stream_ffmpeg_args(
     }
 
     if has_audio {
-        // Encode live-stream audio with libopus in fMP4 so WebView2 decodes audio
-        // directly in software via its built-in ffmpeg.dll (libopus) with zero
-        // Windows MediaFoundation MFT dependency and locked 0-PTS sync.
         args.extend([
             "-af".into(),
             "aresample=async=1:first_pts=0".into(),
@@ -150,10 +140,6 @@ fn build_stream_ffmpeg_args(
     args
 }
 
-/// Non-mutating fragmented MP4 box observer that tracks `moov` track timescales and `moof`
-/// decode timestamps (`tfdt`) across arbitrary `read()` chunk boundaries so `/stream` can burst
-/// the initial buffer unthrottled and then pace delivery just ahead of playback without overflowing
-/// Chromium's ~20 MB `MultiBuffer` forward cache.
 struct Mp4FragmentPacer {
     track_timescales: HashMap<u32, u32>,
     hdr_buf: [u8; 16],
@@ -357,7 +343,6 @@ impl Mp4FragmentPacer {
                     self.hdr_buf[3],
                 ]) == 1
             {
-                // Need 8 more bytes for 64-bit extended size
                 continue;
             }
 
@@ -422,16 +407,12 @@ impl Mp4FragmentPacer {
     }
 }
 
-// Playback stream, paused frame and opening poster: up to 1920 wide. Drag previews use SCRUB_FRAME_SCALE_VF.
 const PLAYBACK_SCALE_VF: &str = "scale='max(2,round(min(1920,iw*if(gt(sar,0),sar,1))/2)*2)':'max(2,round(ow*ih/(iw*if(gt(sar,0),sar,1))/2)*2)',setsar=1,format=yuv420p";
 const SCRUB_FRAME_SCALE_VF: &str = "scale='max(2,round(min(960,iw*if(gt(sar,0),sar,1))/2)*2)':'max(2,round(ow*ih/(iw*if(gt(sar,0),sar,1))/2)*2)',setsar=1,format=yuv420p";
 
-/// `scale_vf` with the color conversion a still picture needs. Without it, stills of HD video have
-/// slightly different colors than the playing video.
 fn still_vf(scale_vf: &str, file_path: &str) -> String {
     let colors = super::video_colors::video_colors(file_path);
     if colors.hdr.is_some() {
-        // The PNG keeps the HDR colors and tags, so the picture and the video look the same.
         return scale_vf
             .replacen(",setsar=1", &format!("{},setsar=1", colors.scale_options(colors.matrix)), 1)
             .replacen("format=yuv420p", "format=rgb24", 1);
@@ -439,10 +420,8 @@ fn still_vf(scale_vf: &str, file_path: &str) -> String {
     scale_vf.replacen(",setsar=1", &format!("{},setsar=1", colors.still_options()), 1)
 }
 
-/// ffmpeg options for a still picture. JPEG can't say that a picture is HDR, PNG can.
 fn still_codec(file_path: &str, jpeg_quality: &'static str) -> [&'static str; 4] {
     if super::video_colors::video_colors(file_path).hdr.is_some() {
-        // Level 1: as fast as JPEG. The picture is only shown, never saved.
         ["-c:v", "png", "-compression_level", "1"]
     } else {
         ["-c:v", "mjpeg", "-q:v", jpeg_quality]
@@ -453,7 +432,6 @@ fn still_mime(picture: &[u8]) -> &'static str {
     if picture.starts_with(b"\x89PNG") { "image/png" } else { "image/jpeg" }
 }
 
-/// `PLAYBACK_SCALE_VF` for the live stream, showing the same colors as the file itself.
 fn stream_vf(file_path: &str) -> String {
     let colors = super::video_colors::video_colors(file_path);
     let mut vf = PLAYBACK_SCALE_VF.to_string();
@@ -467,11 +445,6 @@ fn stream_vf(file_path: &str) -> String {
     vf
 }
 
-/// Extracts the exact frame displayed by HTML5 `<video>` at `time_sec`: the last frame whose
-/// `PTS <= time_sec + 0.001` (matching `timeline.js`'s `_nativeSeekTime` nudge).
-/// Plain `ffmpeg -ss T -i file -frames:v 1` instead skips any frame with `PTS < T` and returns
-/// the first frame with `PTS >= T` (1 frame ahead whenever `time_sec` lands mid-frame), which
-/// caused a visible 1-frame jump when `<video>` finished seeking and replaced the preview image.
 fn extract_exact_frame(file_path: &str, time_sec: f64) -> std::io::Result<std::process::Output> {
     let ffmpeg = super::bin_resolver::resolve_binary("ffmpeg");
     let make_cmd = || {
@@ -479,7 +452,7 @@ fn extract_exact_frame(file_path: &str, time_sec: f64) -> std::io::Result<std::p
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+            cmd.creation_flags(0x08000000);
         }
         if let Some(parent) = ffmpeg.parent() {
             if !parent.as_os_str().is_empty() {
@@ -493,7 +466,6 @@ fn extract_exact_frame(file_path: &str, time_sec: f64) -> std::io::Result<std::p
     let safe_time = time_sec.max(0.0);
     let still_vf = still_vf(PLAYBACK_SCALE_VF, file_path);
 
-    // Very start of video: just decode the first frame directly.
     if safe_time <= 0.001 {
         let mut cmd = make_cmd();
         cmd.args([
@@ -522,10 +494,8 @@ fn extract_exact_frame(file_path: &str, time_sec: f64) -> std::io::Result<std::p
         return cmd.output();
     }
 
-    // Match `<video>`'s +1ms seek nudge so boundary timestamps select the exact same frame.
     let target = safe_time + 0.001;
     let lookback = seek_pre_roll(file_path, target).max(0.15);
-    // Not -t: that counts from the first frame found, which can add the frame after this one.
     let window_vf = format!(
         "{},{},reverse",
         super::frame_time::trim_from(file_path, (target - 0.15).max(0.0), Some(target)),
@@ -546,8 +516,6 @@ fn extract_exact_frame(file_path: &str, time_sec: f64) -> std::io::Result<std::p
         }
     }
 
-    // No frame starts in the 150 ms before this time (low frame rate, or a picture that did not
-    // change for a while): look up when the frame on screen started.
     let (seek, seek_vf) = super::frame_time::seek_to_shown_frame(file_path, safe_time);
     let still_vf = format!("{seek_vf}{still_vf}");
     let mut cmd = make_cmd();
@@ -580,8 +548,6 @@ fn extract_exact_frame(file_path: &str, time_sec: f64) -> std::io::Result<std::p
     cmd.output()
 }
 
-/// Extracts a fast, SAR-normalized JPEG data URL for the initial frame so `<video>` displays
-/// the video immediately on mount instead of waiting for HTTP stream / decoder startup.
 pub fn extract_initial_poster_data_url(
     file_path: &str,
     time_sec: f64,
@@ -685,7 +651,7 @@ fn kill_previous_stream_process() {
                 fn CloseHandle(hObject: *mut std::ffi::c_void) -> i32;
             }
             unsafe {
-                let handle = OpenProcess(0x0001, 0, prev_pid); // PROCESS_TERMINATE
+                let handle = OpenProcess(0x0001, 0, prev_pid);
                 if !handle.is_null() {
                     let _ = TerminateProcess(handle, 1);
                     let _ = CloseHandle(handle);
@@ -724,7 +690,6 @@ fn parse_byte_range(range_header: &str, total_len: u64) -> Option<Result<(u64, u
     }
 
     if start_str.is_empty() {
-        // Suffix byte range: bytes=-500
         let suffix_len: u64 = match end_str.parse() {
             Ok(v) if v > 0 => v,
             _ => return Some(Err(())),
@@ -758,10 +723,6 @@ fn parse_byte_range(range_header: &str, total_len: u64) -> Option<Result<(u64, u
 fn handle_connection(mut stream: TcpStream) {
     let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-    // Do not put a short write deadline on media responses. Chromium pauses
-    // reads while it decodes or when its media buffer is full; a 3-second
-    // timeout turns that normal back-pressure into a truncated range response
-    // and causes the visible playback stalls that follow.
 
     let method: String;
     let url_str: String;
@@ -835,7 +796,6 @@ fn handle_connection(mut stream: TcpStream) {
         }
 
         "/icon.png" => {
-            // In-app logo (About window, page icon): the black-background version.
             let icon_bytes = include_bytes!("../../assets/app_logo.png");
             let header = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\n{}Connection: close\r\n\r\n",
@@ -1060,8 +1020,6 @@ fn handle_connection(mut stream: TcpStream) {
             let _ = stream.flush();
         }
 
-        // Text subtitle track N (counted among the file's subtitle streams) as WebVTT, for the
-        // player's subtitle display.
         "/subs" => {
             let file_path = match query_map.get("path") {
                 Some(p) => p.clone(),
@@ -1076,7 +1034,7 @@ fn handle_connection(mut stream: TcpStream) {
             #[cfg(windows)]
             {
                 use std::os::windows::process::CommandExt;
-                cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+                cmd.creation_flags(0x08000000);
             }
             let sub_args: Vec<String> = vec![
                 "-hide_banner".into(),
@@ -1121,8 +1079,6 @@ fn handle_connection(mut stream: TcpStream) {
                 }
             };
 
-            // Reject non-zero and suffix byte-range probes on live streams so Chromium does not
-            // spawn a second competing FFmpeg process or kill the active stream.
             if let Some(ref r_str) = range_header {
                 if let Some(specs) = r_str.strip_prefix("bytes=") {
                     let first_spec = specs.split(',').next().unwrap_or(specs).trim();
@@ -1152,7 +1108,6 @@ fn handle_connection(mut stream: TcpStream) {
                 return;
             }
 
-            // Terminate any previous active live stream FFmpeg process before spawning a new one
             kill_previous_stream_process();
 
             let start_sec: f64 = query_map
@@ -1178,7 +1133,7 @@ fn handle_connection(mut stream: TcpStream) {
             #[cfg(windows)]
             {
                 use std::os::windows::process::CommandExt;
-                cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+                cmd.creation_flags(0x08000000);
             }
 
             if let Some(parent) = ffmpeg.parent() {
@@ -1274,7 +1229,6 @@ fn handle_connection(mut stream: TcpStream) {
                 .unwrap_or("0");
             let ffmpeg = super::bin_resolver::resolve_binary("ffmpeg");
 
-            // The still shown while paused must be the exact frame (see seek_pre_roll).
             let pre_roll = seek_pre_roll(&file_path, time_sec);
             let seek_in = format!("{:.3}", time_sec - pre_roll);
             let pre_roll_arg = format!("{:.3}", pre_roll);
@@ -1284,7 +1238,7 @@ fn handle_connection(mut stream: TcpStream) {
                 #[cfg(windows)]
                 {
                     use std::os::windows::process::CommandExt;
-                    cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+                    cmd.creation_flags(0x08000000);
                 }
                 if let Some(parent) = ffmpeg.parent() {
                     if !parent.as_os_str().is_empty() {
@@ -1294,10 +1248,6 @@ fn handle_connection(mut stream: TcpStream) {
 
                 match mode {
                     "kf" => {
-                        // Drag preview: jump to the keyframe at/before the target and output it
-                        // without decoding forward to the exact frame (5-7x faster on long-GOP
-                        // files). passthrough keeps ffmpeg from decoding on to the target to fill
-                        // the negative timestamps that -noaccurate_seek produces.
                         cmd.args([
                             "-hide_banner",
                             "-loglevel",
@@ -1330,7 +1280,6 @@ fn handle_connection(mut stream: TcpStream) {
                         .arg("pipe:1");
                     }
                     "1" => {
-                        // Fast reference-frame scrub with accurate seek
                         cmd.args([
                             "-hide_banner",
                             "-loglevel",
@@ -1369,7 +1318,6 @@ fn handle_connection(mut stream: TcpStream) {
                         .arg("pipe:1");
                     }
                     "2" => {
-                        // Fast intra-GOP reference-frame scrub (~120-200ms, skips non-reference B-frames)
                         cmd.args([
                             "-hide_banner",
                             "-loglevel",
@@ -1406,9 +1354,6 @@ fn handle_connection(mut stream: TcpStream) {
                         .arg("pipe:1");
                     }
                     _ => {
-                        // Exact frame extraction (the still shown while paused / project load):
-                        // picks the exact same frame `<video>` displays at `time_sec` (last frame
-                        // with PTS <= time_sec + 0.001) so there is zero 1-frame jump on handoff.
                         return extract_exact_frame(&file_path, time_sec);
                     }
                 }
@@ -1501,7 +1446,6 @@ mod tests {
         let jpg_path = tmp.join("hybridcut_test_anamorphic_scrub.jpg");
         let mp4_path = tmp.join("hybridcut_test_anamorphic_stream.mp4");
 
-        // Anamorphic 848x480 with SAR 427:424 -> display dimensions 854x480 (16:9)
         let scrub_status = std::process::Command::new(&ffmpeg)
             .args([
                 "-y",
@@ -1578,7 +1522,6 @@ mod tests {
         }
     }
 
-    /// A paused picture of an HD video must show the same colors as the video itself.
     #[test]
     fn test_still_picture_keeps_hd_colors() {
         let ffmpeg = crate::media::bin_resolver::resolve_binary("ffmpeg");
@@ -1592,7 +1535,7 @@ mod tests {
             .arg(&clip)
             .status();
         if !made.map(|s| s.success()).unwrap_or(false) {
-            return; // ffmpeg is not available
+            return;
         }
         for time in [0.0, 0.2] {
             let still = super::extract_exact_frame(&clip.to_string_lossy(), time).expect("still");
@@ -1664,7 +1607,6 @@ mod tests {
         let pid = std::process::id();
         let mp4_path = tmp_dir.join(format!("hybridcut_midframe_test_{}.mp4", pid));
 
-        // 10 fps (0.1s per frame): frame 0 [0.0..0.1) = RED, frame 1 [0.1..0.2) = GREEN, frame 2 [0.2..0.3) = BLUE.
         let status = std::process::Command::new(&ffmpeg)
             .args([
                 "-y", "-hide_banner", "-loglevel", "error",
@@ -1679,12 +1621,10 @@ mod tests {
             .expect("spawn ffmpeg");
         assert!(status.success());
 
-        // Mid-frame timestamp t = 0.13s falls inside frame 1 [0.1, 0.2) -> must return GREEN, not BLUE.
         let out = super::extract_exact_frame(&mp4_path.to_string_lossy(), 0.13)
             .expect("extract exact frame");
         assert!(out.status.success() && !out.stdout.is_empty());
 
-        // Decode the JPEG with ffmpeg into 1x1 RGB to inspect its color without needing the jpeg crate feature.
         use std::io::Write;
         use std::process::Stdio;
         let mut dec = std::process::Command::new(&ffmpeg)

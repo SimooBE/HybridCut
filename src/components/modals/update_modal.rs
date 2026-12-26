@@ -13,8 +13,6 @@ enum Phase {
     Failed(String),
 }
 
-/// The release text as lines for the "What's new" box. Stops at "How to update", which is only
-/// meant for people reading the release page.
 fn note_lines(notes: &str) -> Vec<String> {
     notes
         .lines()
@@ -24,8 +22,6 @@ fn note_lines(notes: &str) -> Vec<String> {
         .collect()
 }
 
-/// Update dialog. `found`: an update the startup check already found; None runs a check first
-/// (Help > Check for Updates).
 #[component]
 pub fn UpdateModal(found: Option<UpdateInfo>, on_close: EventHandler<()>) -> Element {
     let mut phase = use_signal(|| match found.clone() {
@@ -63,8 +59,6 @@ pub fn UpdateModal(found: Option<UpdateInfo>, on_close: EventHandler<()>) -> Ele
             let mut task = Some(tokio::task::spawn_blocking(move || {
                 updater::download_update(&info, &|p| progress.store((p * 1000.0) as u32, Ordering::Relaxed))
             }));
-            // The bar moves one percent at a time toward the real progress, so it counts up
-            // smoothly, and reaches 100 only when the download is complete.
             let mut shown: u32 = 0;
             let mut finished: Option<Result<std::path::PathBuf, String>> = None;
             loop {
@@ -92,7 +86,6 @@ pub fn UpdateModal(found: Option<UpdateInfo>, on_close: EventHandler<()>) -> Ele
             match finished {
                 Some(Ok(dir)) => {
                     phase.set(Phase::Installing);
-                    // Let the dialog show "Restarting" before HybridCut closes.
                     tokio::time::sleep(std::time::Duration::from_millis(400)).await;
                     if let Err(e) = updater::install_and_restart(&version, &dir) {
                         phase.set(Phase::Failed(e));

@@ -33,18 +33,13 @@ use crate::time_utils::format_compact_timecode;
 use std::path::Path;
 
 fn set_toast(_message: String, _is_error: bool, _toast: Signal<Option<ToastNotification>>) {
-    // Notification messages are turned off.
 }
 
-/// Append progress box: shared so opening a project can rebuild its joined video with it.
 pub static APPEND_PROGRESS: GlobalSignal<Option<f64>> = Signal::global(|| None);
 pub static APPEND_NOTE: GlobalSignal<String> = Signal::global(String::new);
 
-/// The project as last saved or opened (see `project_fingerprint`); None until known.
-/// Unsaved changes = the current project differs from this.
 pub static SAVED_PROJECT_STATE: GlobalSignal<Option<String>> = Signal::global(|| None);
 
-/// Autosave's "save now", so opening another video or project first saves the open one's last edits.
 pub static SAVE_OPEN_PROJECT: GlobalSignal<Option<Callback<(), bool>>> = Signal::global(|| None);
 
 fn save_open_project_now() {
@@ -54,7 +49,6 @@ fn save_open_project_now() {
     }
 }
 
-/// Everything the user edits that a project file keeps: clips and the picture edits.
 fn project_fingerprint(
     segments: &[Segment],
     rotate_deg: i32,
@@ -73,7 +67,6 @@ struct ChapterImportPrompt {
     duration: f64,
 }
 
-/// Replaces the clips with one clip per chapter. Returns false when no chapter was usable.
 fn import_chapters_as_clips(
     prompt: &ChapterImportPrompt,
     mut segments: Signal<Vec<Segment>>,
@@ -257,8 +250,6 @@ async fn load_video_path(
             is_playing.set(false);
             current_project_path.set(None);
 
-            // Background VFR packet timing analysis
-            // Deferred briefly so initial video frame decode has exclusive CPU/disk priority
             if !probe.is_vfr {
                 let bg_path = path_str.clone();
                 let check_path = bg_path.clone();
@@ -480,8 +471,6 @@ async fn load_project_with_data(
             save_open_project_now();
             metadata.set(Some(meta));
 
-            // Background VFR packet timing analysis
-            // Deferred briefly so initial video frame decode has exclusive CPU/disk priority
             if !probe.is_vfr {
                 let bg_path = proj.media_path.clone();
                 let check_path = bg_path.clone();
@@ -549,7 +538,6 @@ async fn load_project_with_data(
             add_recent_item_to_list(&proj_path, proj_name, true, &mut rec);
             recent_items.set(rec);
 
-            // Restore exact saved timeline frame on player & timeline
             let seek_js = format!(
                 r#"
                 window.__pendingProjectSeek = {:.4};
@@ -657,8 +645,6 @@ async fn load_project_file(
             Ok(mut proj) => {
                 proj.normalize();
 
-                // The project's video was made by appending files and the joined video is gone
-                // (it lives in HybridCut's own folder and is removed on close): join them again.
                 if let Some(sources) = proj.append_sources.clone().filter(|s| s.len() >= 2) {
                     if !Path::new(&proj.media_path).exists() {
                         if let Some(missing) = sources.iter().find(|p| !Path::new(p.as_str()).exists()) {
@@ -737,7 +723,6 @@ async fn load_project_file(
                     || (!resolved_media_path.is_empty()
                         && Path::new(&resolved_media_path).exists());
 
-                // Fallback: Check sibling files in the same directory as the project file (.hcut)
                 if !media_exists && !is_url {
                     if let Some(proj_dir) = Path::new(&proj_path).parent() {
                         if let Some(file_name) = Path::new(&proj.media_path).file_name() {
@@ -826,7 +811,6 @@ async fn load_project_file(
     }
 }
 
-/// Saves the project file and adds it to Recent.
 #[allow(clippy::too_many_arguments)]
 fn save_project_file(
     proj_path: &str,
@@ -851,7 +835,6 @@ fn save_project_file(
     )
 }
 
-/// Saves the project file; `add_to_recent` false for autosave (the video is already in Recent).
 #[allow(clippy::too_many_arguments)]
 fn save_project_file_to(
     proj_path: &str,
@@ -1221,9 +1204,6 @@ fn reorder_segments_helper(
     let mut segs = segments.read().clone();
     let mut moved = segs.remove(from_idx);
 
-    // The moved clip takes the free space at its new place: from the frame after the clip above it
-    // (or frame 1) to the frame before the clip below it (or the end of the video). No free space
-    // there: nothing moves.
     let frame = 1.0 / fps.max(1.0);
     let half = frame * 0.5;
     let raw_start = if to_idx > 0 { segs[to_idx - 1].end } else { 0.0 };
@@ -1332,7 +1312,6 @@ fn create_cut_job_from_state(
         .unwrap_or_default()
         .as_millis() as u64;
 
-    // The export panel no longer offers loudness normalization; ignore a stale saved value.
     let mut settings = settings.clone();
     settings.normalize_audio = false;
 
@@ -1439,7 +1418,6 @@ fn process_next_queued_job(
             )
         });
 
-        // Listen for live progress updates from FFmpeg
         while let Some(pct) = rx.recv().await {
             crate::media::taskbar::handle_job_progress(pct);
             let mut q_now = export_queue.cloned();
@@ -1467,10 +1445,8 @@ fn process_next_queued_job(
         let mut q_now = export_queue.cloned();
         if let Some(target) = q_now.iter_mut().find(|j| j.id == job_id) {
             if target.status == "cancelled" || target.status == "queued" {
-                // Job was cancelled or stopped by user while active
                 crate::media::taskbar::handle_queue_update(&q_now);
             } else {
-                // Failed jobs too: they belong to the same batch in the progress of the queue.
                 target.completed_at = Some(
                         std::time::SystemTime::now()
                             .duration_since(std::time::UNIX_EPOCH)
@@ -1518,9 +1494,6 @@ fn process_next_queued_job(
     });
 }
 
-/// Rotating with the output left on "Same as source" and an MKV/WebM/TS source: default the output
-/// to MP4 so stream copy keeps working (its rotation note is read by nearly every player). A
-/// container the user picked themselves is left alone; the export panel then forces a re-encode.
 fn default_container_for_rotation(s: &mut ExportSettings, source_path: &str, deg: i32) {
     if deg == 0 || !(s.output_container == "original" || s.output_container.is_empty()) {
         return;
@@ -1561,7 +1534,6 @@ pub fn App() -> Element {
     let mut clip_clipboard = use_signal(Vec::<Segment>::new);
 
     let mut app_settings = use_signal(crate::state::load_settings);
-    // Shortcuts changed in Settings take effect right away (assets/shortcuts.js).
     use_effect(move || {
         let pairs = shortcut_pairs(&CUSTOM_SHORTCUTS.read());
         let _ = dioxus::document::eval(&format!(
@@ -1586,19 +1558,15 @@ pub fn App() -> Element {
     let recent_cut_job = use_signal(|| None::<CutJob>);
     let mut is_exporting = use_signal(|| false);
     let mut active_modal = use_signal(|| ModalType::None);
-    // Transient per-export toggle: reset whenever the Export modal is closed so it never sticks.
     let mut export_selected_only = use_signal(|| false);
     use_effect(move || {
         if *active_modal.read() != ModalType::Export && *export_selected_only.read() {
             export_selected_only.set(false);
         }
     });
-    // Update dialog: None hidden, Some(None) manual check, Some(Some(info)) found at startup.
     let mut update_dialog = use_signal(|| None::<Option<crate::updater::UpdateInfo>>);
     let mut show_report_problem = use_signal(|| false);
 
-    // Update check shortly after start. Auto update on: the new version downloads quietly and is
-    // installed on the next start. Off: the update dialog asks.
     use_hook(move || {
         spawn(async move {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
@@ -1620,7 +1588,6 @@ pub fn App() -> Element {
 
     let mut current_project_path = use_signal(|| None::<String>);
 
-    // Setting "Chapters as clips": Always imports them, Never skips the question.
     use_effect(move || {
         let mode = app_settings.read().chapter_import.clone();
         if mode == "ask" {
@@ -1635,8 +1602,6 @@ pub fn App() -> Element {
         }
     });
 
-    // Set while an appended (joined) file replaces the open video: it is the same edit continued, so
-    // its clips, edits and unsaved-changes state are kept instead of reset.
     let mut keep_edits_on_load = use_signal(|| false);
     let mut append_progress = APPEND_PROGRESS.signal();
     let mut append_note = APPEND_NOTE.signal();
@@ -1644,8 +1609,6 @@ pub fn App() -> Element {
     let mut recent_items = use_signal(load_recent_items);
     let toast = use_signal(|| None::<ToastNotification>);
 
-    // Unsaved changes: the project differs from how it was last saved or opened. Any edit counts
-    // (clips, undo/redo, tools, rotate/flip/crop, color), and undoing back to the saved state clears it.
     let current_project_state = use_memo(move || {
         let es = export_settings.read();
         project_fingerprint(
@@ -1658,7 +1621,6 @@ pub fn App() -> Element {
             &es.color_grade,
         )
     });
-    // Another video or project opened (or saved under a new name): what is loaded counts as saved.
     let loaded_media_path = use_memo(move || metadata.read().as_ref().map(|m| m.file_path.clone()));
     use_effect(move || {
         let _ = loaded_media_path.read();
@@ -1668,7 +1630,6 @@ pub fn App() -> Element {
         }
         *SAVED_PROJECT_STATE.write() = None;
         spawn(async move {
-            // Let the new clips and edits settle first.
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
             if metadata.peek().is_some() {
                 *SAVED_PROJECT_STATE.write() = Some(current_project_state.peek().clone());
@@ -1685,9 +1646,6 @@ pub fn App() -> Element {
     });
     use_effect(move || crate::state::set_unsaved_changes(*is_dirty.read()));
 
-    // Saves the project now when autosave is on and something is unsaved. A video without a project
-    // file gets one (named after the video, next to it or in the project folder from Settings).
-    // Returns true when nothing is left unsaved.
     let mut save_now = move || -> bool {
         let Some(meta) = metadata.peek().clone() else { return true };
         let current = current_project_state.peek().clone();
@@ -1701,8 +1659,6 @@ pub fn App() -> Element {
         }
         let path = match current_project_path.peek().clone() {
             Some(p) => p,
-            // A joined (appended) video sits in HybridCut's work folder: name its project after
-            // the first original video instead.
             None => match crate::state::find_project_file(
                 &crate::media::cutter::append_sources_for(&meta.file_path)
                     .and_then(|v| v.first().cloned())
@@ -1744,7 +1700,6 @@ pub fn App() -> Element {
     });
     use_hook(move || *SAVE_OPEN_PROJECT.write() = Some(save_now_cb));
 
-    // Autosave: 1 second after the last edit. The first edit of a video creates its project file.
     use_effect(move || {
         let state = current_project_state.read().clone();
         let dirty = *is_dirty.read();
@@ -1754,7 +1709,6 @@ pub fn App() -> Element {
         }
         spawn(async move {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            // Edited again in the meantime: that newer edit saves a second later.
             if *current_project_state.peek() != state {
                 return;
             }
@@ -1763,8 +1717,6 @@ pub fn App() -> Element {
         });
     });
 
-    // Opening a video loads its project file (see find_project_file), so its clips and edits come back.
-    // A small notice says so, with "Start fresh" (summary of what came back).
     let mut restored_edits = use_signal(|| None::<String>);
     use_effect(move || {
         let media = loaded_media_path.read().clone();
@@ -1781,7 +1733,6 @@ pub fn App() -> Element {
                 .ok()
                 .flatten();
             let Some((path, Some(proj))) = found else { return };
-            // Still the same video, and not opened as a project in the meantime.
             if loaded_media_path.peek().as_deref() != Some(media.as_str()) || current_project_path.peek().is_some() {
                 return;
             }
@@ -1829,8 +1780,6 @@ pub fn App() -> Element {
     });
 
 
-    // Unsaved-changes question (in-app box). The window close button only hides the window
-    // (main.rs): quit straight away, or bring the window back and ask.
     let mut show_close_confirm = use_signal(|| false);
     let mut show_close_video_confirm = use_signal(|| false);
     use_effect(move || {
@@ -1838,8 +1787,6 @@ pub fn App() -> Element {
             crate::state::play_warning_sound();
         }
     });
-    // Closing HybridCut. Autosave on: the last edits are saved and a short "Saved" note shows before
-    // the window closes. Autosave off with unsaved changes: ask first.
     let mut saved_on_close = use_signal(|| None::<String>);
     let mut quit_app = move || {
         if saved_on_close.peek().is_some() {
@@ -1925,7 +1872,6 @@ pub fn App() -> Element {
         }
     });
 
-    // Global native clipboard bridge for the right-click Cut/Copy/Paste input context menu.
     use_future(move || async move {
         let mut eval_channel = dioxus::document::eval(
             r#"
@@ -1962,7 +1908,6 @@ pub fn App() -> Element {
         }
     });
 
-    // Hide the right-click context menu when clicking the native Windows titlebar / border.
     #[cfg(target_os = "windows")]
     {
         use_future(move || async move {
@@ -1983,9 +1928,6 @@ pub fn App() -> Element {
     }
     let mut export_queue = use_signal(Vec::<CutJob>::new);
 
-    // Joined (appended) videos live in HybridCut's own folder: delete one as soon as it's no longer
-    // the open video (closed, another video opened, or appended to again), unless an export in the
-    // queue still needs it. Leftovers from an earlier session are cleared at startup.
     use_hook(crate::media::cutter::clear_append_work_dir);
     let mut prev_media_path = use_signal(|| None::<String>);
     use_effect(move || {
@@ -2011,9 +1953,6 @@ pub fn App() -> Element {
     let mut detected_audio_channel_issue = use_signal(|| None::<crate::state::AudioChannelAnalysis>);
     let mut is_audio_channel_banner_dismissed = use_signal(|| false);
 
-    // Automatic keyframe scan: when a video loads, its keyframes are read in the background (packet
-    // index only, no decoding) so the export window can tell whether cuts fall on keyframes. Kept
-    // apart from metadata.keyframes, which the Keyframes tool fills and the timeline draws.
     let mut keyframes_scanning = use_signal(|| false);
     let mut auto_keyframes = use_signal(|| None::<(String, Vec<f64>)>);
     let kf_scan_progress = use_signal(|| 0.0f64);
@@ -2031,7 +1970,6 @@ pub fn App() -> Element {
     });
     use_effect(move || {
         let target = kf_scan_target();
-        // Stop a scan still running for the previous video.
         kf_scan_cancel.peek().store(true, std::sync::atomic::Ordering::Relaxed);
         let Some((path, duration)) = target else {
             keyframes_scanning.set(false);
@@ -2049,7 +1987,6 @@ pub fn App() -> Element {
         let mut scanning = keyframes_scanning;
         let mut found = auto_keyframes;
         spawn(async move {
-            // Let the first frame load before reading the whole file.
             tokio::time::sleep(std::time::Duration::from_millis(800)).await;
             if flag.load(std::sync::atomic::Ordering::Relaxed) {
                 return;
@@ -2067,11 +2004,6 @@ pub fn App() -> Element {
         });
     });
 
-    // Another video opened (or the video closed): its edits must not carry over. Rotation, flip,
-    // crop, colour, audio repair/sync, track choices, thumbnail, speed and undo history go back to
-    // a fresh start, and the export mode/container/audio go back to the default preset (they may
-    // have been switched automatically for the old video). Export folder, encoder and quality
-    // choices are kept. Opening a project restores its own values instead (it sets the project path).
     use_effect(move || {
         let _ = loaded_media_path.read();
         if current_project_path.peek().is_some() || *keep_edits_on_load.peek() {
@@ -2123,7 +2055,6 @@ pub fn App() -> Element {
     let mut active_audio_track = use_signal(|| 0usize);
     let mut waveform_gen = use_signal(|| 0u64);
 
-    // Memoize can_split so playhead time updates only trigger an App re-render when crossing segment boundaries
     let can_split_memo = use_memo(move || {
         let cur_split_time = *current_time.read();
         segments
@@ -2132,7 +2063,6 @@ pub fn App() -> Element {
             .any(|s| cur_split_time > s.start + 0.05 && cur_split_time < s.end - 0.05)
     });
 
-    // Reset thumbnails, waveform, and VFR warning dismissed state whenever loaded media changes
     use_effect(use_reactive((&metadata,), move |(metadata,)| {
         thumbnails.set(Vec::new());
         thumbnails_loading.set(false);
@@ -2147,9 +2077,6 @@ pub fn App() -> Element {
 
         if let Some(ref meta) = *metadata.read() {
             if meta.is_vfr {
-                // peek(), not read(): reading here subscribed this "new media loaded" effect to
-                // export_settings, so every export change (e.g. picking an encoder) re-ran it and
-                // brought back the dismissed VFR warning, cleared thumbnails/waveform, etc.
                 let mut es = export_settings.peek().clone();
                 if es.mode != "accurate" {
                     es.mode = "accurate".to_string();
@@ -2160,8 +2087,6 @@ pub fn App() -> Element {
                 }
             }
 
-            // Background single-channel audio detection (checks for left-only, right-only, or alternating sound)
-            // Deferred briefly so initial video frame decode has exclusive CPU/disk priority
             if meta.has_audio {
                 let bg_path = meta.file_path.clone();
                 let check_path = bg_path.clone();
@@ -2255,11 +2180,9 @@ pub fn App() -> Element {
         }
     };
 
-    // Center window on launch (if not maximized) & track maximization state
     use_hook(|| {
         crate::media::taskbar::init_taskbar_listener();
 
-        // Offload heavy FFmpeg binary verification and hardware encoder probing to background threads
         spawn(async move {
             if let Ok(det) = tokio::task::spawn_blocking(crate::media::bin_resolver::detect_binaries).await {
                 ffmpeg_detection.set(det);
@@ -2310,22 +2233,18 @@ pub fn App() -> Element {
             }
         });
 
-        // Apply saved theme, accent color, and interface scale on startup
         spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(60)).await;
             let s = crate::state::load_settings();
-            // Apply accent color + theme via JS
             let js = format!(
                 "if (window.__applyAccentColor) window.__applyAccentColor({:?}); if (window.__setTheme) window.__setTheme({:?});",
                 s.accent_color,
                 s.theme
             );
             let _ = dioxus::document::eval(&js);
-            // Apply zoom natively (no DOM overflow)
             dioxus::desktop::window().set_zoom_level(s.zoom_factor);
         });
 
-        // Open file passed via command-line argument (e.g. double-click in Explorer or Open With)
         if let Some(arg) = std::env::args().nth(1) {
             let path = std::path::PathBuf::from(&arg);
             if path.exists() {
@@ -2435,7 +2354,6 @@ pub fn App() -> Element {
         let _ = eval(&js);
     };
 
-    // Continuous Playback Time Update (does NOT reset video.currentTime to prevent stuttering)
     let on_time_update = move |target: f64| {
         let dur = metadata.read().as_ref().map(|m| m.duration).unwrap_or(1.0);
         let clamped = target.clamp(0.0, dur);
@@ -2490,7 +2408,6 @@ pub fn App() -> Element {
 
     let on_change_audio_track = move |track: usize| {
         active_audio_track.set(track);
-        // If the timeline waveform is already visible or loading, redraw it for the selected track.
         if waveform_url.read().is_some() || *waveform_loading.read() {
             if let Some(ref meta) = *metadata.read() {
                 let file_path = meta.file_path.clone();
@@ -2541,7 +2458,6 @@ pub fn App() -> Element {
             let dur = metadata.read().as_ref().map(|m| m.duration).unwrap_or(1.0);
             let fps = metadata.read().as_ref().map(|m| m.fps).unwrap_or(30.0);
             let frame_sec = 1.0 / fps.max(1.0);
-            // Show the clip's last frame (the clip ends one frame after it).
             let target = (seg.end - frame_sec).max(seg.start).clamp(0.0, dur);
             current_time.set(target);
             let js = format!(
@@ -2580,7 +2496,6 @@ pub fn App() -> Element {
             let snapped_cur = (cur / frame_sec).round() * frame_sec;
             let mut segs = segments.read().clone();
             if let Some(s) = segs.iter_mut().find(|s| s.id == id) {
-                // The frame on screen becomes the clip's last frame.
                 s.end = (snapped_cur + frame_sec).max(s.start + frame_sec).min(dur);
             }
             segments.set(segs);
@@ -2724,7 +2639,6 @@ pub fn App() -> Element {
             return;
         }
 
-        // Read from system clipboard
         if let Ok(mut cb) = arboard::Clipboard::new() {
             if let Ok(text) = cb.get_text() {
                 let trimmed = text.trim();
@@ -2936,8 +2850,6 @@ pub fn App() -> Element {
             let cur = *current_time.read();
             let mut segs = segments.read().clone();
 
-            // The uncovered part after the active clip, otherwise the first uncovered part of the
-            // video. Nothing uncovered: clips already cover the whole video.
             let Some((new_start, new_end)) = crate::state::compute_new_segment_range(
                 &segs,
                 active_segment_id.read().as_deref(),
@@ -3053,7 +2965,6 @@ pub fn App() -> Element {
             let mut sorted = segs;
             sorted.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap_or(std::cmp::Ordering::Equal));
 
-            // Merge overlapping / touching segments
             let mut merged: Vec<(f64, f64)> = Vec::new();
             for seg in sorted {
                 let s = seg.start.clamp(0.0, total_duration);
@@ -3072,7 +2983,6 @@ pub fn App() -> Element {
                 }
             }
 
-            // Invert ranges
             let mut inverted_ranges: Vec<(f64, f64)> = Vec::new();
             let mut cursor = 0.0;
             for (m_start, m_end) in merged {
@@ -3127,7 +3037,6 @@ pub fn App() -> Element {
             }
         });
 
-        // Renumber default-named clips ("Clip 1", "Clip 2" or "Segment 1"...) while preserving custom names
         for (idx, seg) in segs.iter_mut().enumerate() {
             let trimmed = seg.name.trim();
             let is_default_named = (trimmed.starts_with("Clip ") || trimmed.starts_with("Segment "))
@@ -3314,7 +3223,7 @@ pub fn App() -> Element {
                 return;
             }
             let bytes_per_second = (meta.file_size as f64) / meta.duration;
-            let effective_bytes = target_bytes * 0.98; // 2% container safety buffer
+            let effective_bytes = target_bytes * 0.98;
             let duration_per_clip = (effective_bytes / bytes_per_second).max(0.2);
             on_create_fixed_duration_clips((duration_per_clip, scope));
         }
@@ -3794,7 +3703,6 @@ pub fn App() -> Element {
             q.push(q_job);
             export_queue.set(q);
 
-            // Reset the output name to the default (the source's name)
             let mut s_reset = export_settings.read().clone();
             s_reset.output_filename_pattern = crate::components::export_panel::DEFAULT_OUTPUT_NAME.to_string();
             if s_read.aspect_ratio_crop == "black-borders" {
@@ -4039,7 +3947,6 @@ pub fn App() -> Element {
             q.push(q_job);
             export_queue.set(q);
 
-            // Reset the output name to the default (the source's name)
             let mut s_reset = export_settings.read().clone();
             s_reset.output_filename_pattern = crate::components::export_panel::DEFAULT_OUTPUT_NAME.to_string();
             if s_read.aspect_ratio_crop == "black-borders" {
@@ -4050,12 +3957,10 @@ pub fn App() -> Element {
             }
             export_settings.set(s_reset);
 
-            // Unpause and immediately start processing queue
             is_queue_paused.set(false);
             crate::media::cutter::resume_active_cut();
             crate::media::taskbar::set_resumed();
 
-            // Switch to Queue modal so user sees active progress
             active_modal.set(ModalType::Queue);
 
             process_next_queued_job(
@@ -4071,7 +3976,6 @@ pub fn App() -> Element {
         }
     };
 
-    // Active segment computed (falls back to first segment)
     let active_seg = {
         let segs = segments.read();
         let act_id = active_segment_id.read();
@@ -4138,7 +4042,6 @@ pub fn App() -> Element {
         };
     }
 
-    // Interface size (View menu and Ctrl + Plus / Minus / 0): a step, or None to reset to 100%.
     let mut change_zoom = move |step: Option<f64>| {
         let mut s = app_settings.read().clone();
         s.zoom_factor = match step {
@@ -4150,7 +4053,6 @@ pub fn App() -> Element {
         app_settings.set(s);
     };
 
-    // File > Close Video: unloads the video and its clips.
     let mut close_video_now = move || {
         let _ = eval("var v = document.getElementById('hybridcut-video'); if (v) v.pause();");
         metadata.set(None);
@@ -4181,7 +4083,6 @@ pub fn App() -> Element {
             ondragover: handle_drag_over,
             ondragleave: handle_drag_leave,
             ondrop: handle_drop,
-            // Read by timeline.js, which has the keys for playing and for In and Out.
             "data-window-open": if window_open { "1" } else { "0" },
             onkeydown: move |evt: KeyboardEvent| {
                 let ctrl = evt.modifiers().ctrl();
@@ -4189,8 +4090,6 @@ pub fn App() -> Element {
                 let alt = evt.modifiers().alt();
                 let key_str = evt.key().to_string().to_lowercase();
 
-                // Behind an open window nothing may change. What still works: zoom, and closing
-                // the queue and Command History with the keys that open them.
                 let closes_window = (key_str == "j" && *active_modal.read() == ModalType::Queue)
                     || (key_str == "l" && *active_modal.read() == ModalType::CommandHistory);
                 let zooms = matches!(key_str.as_str(), "+" | "=" | "-" | "_" | "0");
@@ -4298,7 +4197,6 @@ pub fn App() -> Element {
                         }
                     }
                 } else if ctrl && (key_str == "+" || key_str == "=") {
-                    // Ctrl + Plus (also = without Shift, and the numpad +): bigger interface.
                     evt.prevent_default();
                     change_zoom(Some(0.1));
                 } else if ctrl && (key_str == "-" || key_str == "_") {
@@ -4389,7 +4287,6 @@ pub fn App() -> Element {
                         crop_mode: crop_mode.read().clone(),
                         default_export_dir: app_settings.read().default_export_dir.clone(),
                         on_export: move |s: ExportSettings| {
-                            // Same path as the Export window's Export button (queue + progress window).
                             export_settings.set(s);
                             let mut start = on_start_export;
                             start(());
@@ -4424,7 +4321,6 @@ pub fn App() -> Element {
                         }
                         let base = meta.file_path.clone();
 
-                        // Lossless when the files match, otherwise re-encode (and say why).
                         append_note.set("Checking the files...".to_string());
                         append_progress.set(Some(0.0));
                         let (b2, o2) = (base.clone(), others.clone());
@@ -4477,7 +4373,6 @@ pub fn App() -> Element {
                             }
                         };
 
-                        // Open the joined file but keep this edit: one cut list.
                         let old_segments = segments.read().clone();
                         let old_duration = meta.duration;
                         let old_project = current_project_path.read().clone();
@@ -4510,7 +4405,6 @@ pub fn App() -> Element {
                             .unwrap_or_else(|| result.part_durations.iter().sum());
 
                         let mut segs = old_segments;
-                        // Nothing cut yet (one clip over the whole video): it grows to the joined video.
                         let untouched = segs.len() == 1 && segs[0].start <= 0.05 && (segs[0].end - old_duration).abs() <= 0.1;
                         let mut last_id = None;
                         if untouched || segs.is_empty() {
@@ -4521,7 +4415,6 @@ pub fn App() -> Element {
                             }
                             last_id = Some(segs[0].id.clone());
                         } else {
-                            // Each appended video gets its own clip, named after the file.
                             let mut t = result.part_durations.first().copied().unwrap_or(old_duration);
                             for (path, d) in others.iter().zip(result.part_durations.iter().skip(1)) {
                                 let start = t.min(new_total);
@@ -4608,7 +4501,6 @@ pub fn App() -> Element {
                 can_select_all: can_select_all,
                 on_exit: move |_| quit_app(),
                 on_close_video: move |_| {
-                    // Autosave on: save and close. Off with unsaved changes: ask first.
                     if !save_now() && crate::state::needs_close_confirm() {
                         show_close_video_confirm.set(true);
                     } else {
@@ -4723,7 +4615,6 @@ pub fn App() -> Element {
                         }
                     }
                 } else {
-                    // Left Sidebar: CutList (Always in DOM to animate smoothly via CSS transitions)
                     CutList {
                         fps: metadata.read().as_ref().map(|m| m.fps).unwrap_or(30.0),
                         metadata: metadata.read().clone(),
@@ -4966,7 +4857,6 @@ pub fn App() -> Element {
                                 waveform_url: waveform_url.read().clone(),
                                 waveform_loading: *waveform_loading.read(),
                                 on_request_waveform: on_request_waveform,
-                                // IN/OUT clip editor now sits in the timeline header row (saves a row)
                                 header_center: rsx! {
                                     TimecodeDisplay {
                                         fps: metadata.read().as_ref().map(|m| m.fps).unwrap_or(30.0),
@@ -5006,7 +4896,6 @@ pub fn App() -> Element {
                 }
             }
 
-            // Floating Warning Notifications Toast Stack (Slides in from right, auto-dismisses to right, manual dismiss)
             div {
                 class: "fixed top-14 right-4 z-40 flex flex-col gap-2.5 max-w-md w-full pointer-events-none",
                 aria_live: "polite",
@@ -5021,7 +4910,6 @@ pub fn App() -> Element {
                     }
                 }
 
-                // Restored edits notice (a video's saved project was loaded)
                 if let Some(summary) = restored_edits.read().clone() {
                     crate::components::warning_toast::WarningToast {
                         on_dismiss: move |_| restored_edits.set(None),
@@ -5040,7 +4928,6 @@ pub fn App() -> Element {
                                 button {
                                     r#type: "button",
                                     onclick: move |_| {
-                                        // Back to the untouched video: one clip, no picture edits.
                                         let dur = metadata.peek().as_ref().map(|m| m.duration).unwrap_or(0.0);
                                         segments.set(vec![Segment::new("seg-1", "Clip 1", 0.0, dur, get_clip_color(0))]);
                                         active_segment_id.set(Some("seg-1".to_string()));
@@ -5160,14 +5047,12 @@ pub fn App() -> Element {
                             output_dir.set(new_settings.default_export_dir.clone());
                             export_settings.set(es);
                         }
-                        // Apply accent + theme via JS
                         let js = format!(
                             "if (window.__applyAccentColor) window.__applyAccentColor({:?}); if (window.__setTheme) window.__setTheme({:?});",
                             new_settings.accent_color,
                             new_settings.theme
                         );
                         let _ = dioxus::document::eval(&js);
-                        // Apply zoom natively
                         dioxus::desktop::window().set_zoom_level(new_settings.zoom_factor);
                         ffmpeg_detection.set(crate::media::bin_resolver::detect_binaries());
                     },
@@ -5179,7 +5064,6 @@ pub fn App() -> Element {
                 ReportProblemModal { on_close: move |_| show_report_problem.set(false) }
             }
 
-            // Tools > Batch Process Files: jobs go to the export queue
             if *active_modal.read() == ModalType::BatchProcess {
                 BatchModal {
                     default_export_dir: app_settings.read().default_export_dir.clone(),
@@ -5189,12 +5073,10 @@ pub fn App() -> Element {
                         let mut q = export_queue.read().clone();
                         for (i, (meta, settings, segs)) in items.iter().enumerate() {
                             let mut job = create_cut_job_from_state(meta, settings, segs, &def_dir);
-                            // Made in the same millisecond: keep ids unique.
                             job.id = format!("{}-{}", job.id, i);
                             q.push(job);
                         }
                         export_queue.set(q);
-                        // With skipped files the batch window stays, to show which ones and why.
                         if !stay_open {
                             active_modal.set(ModalType::Queue);
                         }
@@ -5226,7 +5108,6 @@ pub fn App() -> Element {
                 }
             }
 
-            // Update dialog (startup check or Help > Check for Updates)
             if let Some(found) = update_dialog.read().clone() {
                 UpdateModal {
                     found: found,
@@ -5336,7 +5217,6 @@ pub fn App() -> Element {
                 }
             }
 
-            // Keyframe Scan Modal: fills metadata.keyframes (timeline markers, export keyframe checks)
             if *active_modal.read() == ModalType::KeyframeScan {
                 if let Some(meta) = metadata.read().as_ref() {
                     crate::tools::keyframes::KeyframeScanModal {
@@ -5364,8 +5244,6 @@ pub fn App() -> Element {
                                 active_segment_id.set(Some(first.id.clone()));
                                 current_time.set(first.start);
                             }
-                            // These clips replace the old ones: a clip left in the list would still
-                            // cover the parts that were just removed.
                             segments.set(new_segs);
                             set_toast("Applied to the Clips list".to_string(), false, toast);
                         },
@@ -5638,7 +5516,6 @@ pub fn App() -> Element {
                 }
             }
 
-            // Closing with autosave on: where the edits were saved
             if let Some(name) = saved_on_close.read().clone() {
                 div { class: "fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4 select-none",
                     div { class: "bg-[#18191d] border border-zinc-800 rounded-lg shadow-2xl px-6 py-5 flex items-center gap-3",

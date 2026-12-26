@@ -14,7 +14,6 @@ pub struct WarningToastProps {
     pub children: Element,
 }
 
-/// Floating toast card: slides in, closes itself after `duration` (paused while hovered).
 #[component]
 pub fn WarningToast(props: WarningToastProps) -> Element {
     let has_entered = use_signal(|| false);
@@ -22,7 +21,6 @@ pub fn WarningToast(props: WarningToastProps) -> Element {
     let is_hovered = use_signal(|| false);
     let time_left = use_signal(|| props.duration as i64);
 
-    // Slide-in animation trigger on mount
     use_effect(move || {
         spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(16)).await;
@@ -50,7 +48,6 @@ pub fn WarningToast(props: WarningToastProps) -> Element {
     let is_exit = *is_exiting.read();
     let auto_dismiss = props.auto_dismiss;
 
-    // Countdown timer logic (reactive to pause/exit state, using peek for time_left)
     use_future(move || {
         let handle_dismiss = handle_dismiss.clone();
         async move {

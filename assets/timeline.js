@@ -1,7 +1,3 @@
-// Windows (modals, tools, menus) close when their dark background is clicked. A click that
-// started inside the window (selecting text in a field, dragging a slider) and was released over
-// the background also counts as a click on the background, so the window closed by accident.
-// Only a click that also started on the background may close it.
 (function () {
     let downTarget = null;
     window.addEventListener('mousedown', function (e) { downTarget = e.target; }, true);
@@ -17,7 +13,6 @@
     }, true);
 })();
 
-// Dioxus Windows WebView2 drag-drop bridge fix: map physical coordinates to CSS DIPs & safe null fallback
 (function () {
     function patch(interp) {
         if (!interp || interp.__dxDragPatched) return;
@@ -27,9 +22,6 @@
                 const dpr = window.devicePixelRatio || 1;
                 let el = document.elementFromPoint(x / dpr, y / dpr) || document.elementFromPoint(x, y) || document.body;
                 if (el && el !== window.dxDragLastElement) {
-                    // Moving between elements inside the window is NOT leaving: sending "dragleave"
-                    // here hid the drop overlay and the next "dragover" showed it again -> flicker.
-                    // A real leave comes from handleWindowsDragLeave (or the drop itself).
                     try { el.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true })); } catch (e) {}
                     window.dxDragLastElement = el;
                 }
@@ -73,7 +65,6 @@
     }
 })();
 
-// HybridCut Timeline Controller (High-performance 60FPS client-side controller)
 (function () {
     const timeline = {
         duration: 1,
@@ -107,7 +98,6 @@
         _lastAutoResumePos: 0,
         activeSegmentId: null,
 
-        // SmoothSeek queueing mechanism
         _seekTo: undefined,
         _seekWatchdog: null,
         _streamOffset: 0,
@@ -124,7 +114,6 @@
         _lastRenderedFrameTime: null,
         _clickStreamTimer: null,
 
-        // Continuous arrow key scrubbing state
         isHoldingArrow: null,
         arrowShift: false,
         arrowRafId: null,
@@ -134,9 +123,6 @@
         holdStartTimer: null,
         _lastIpcTime: 0,
 
-        // Audio track picked in the player (0 = first). Live stream: picture and sound come from one
-        // ffmpeg stream, so it restarts at the playhead with the new track. Native file: a track other
-        // than the first plays through the audio sidecar (the player sets data-audio-sidecar).
         setAudioTrack(n) {
             const v = document.getElementById('hybridcut-video');
             if (!v) return;
@@ -162,8 +148,6 @@
             }
         },
 
-        // Subtitle track shown over the player: WebVTT from the local server (null = off). Drawn
-        // in #hybridcut-subs from the playhead time, so it works for native files and the live stream.
         setSubtitleUrl(url) {
             const self = this;
             self._subsToken = (self._subsToken || 0) + 1;
@@ -236,7 +220,6 @@
         },
 
         hideInitialPoster() {
-            // Keep the opening picture until the black-frame check has looked at the native player.
             const pv = document.getElementById('hybridcut-video');
             if (pv && pv._blackCheckPending) return;
             const ip = document.getElementById('hybridcut-initial-poster');
@@ -259,7 +242,6 @@
         captureVideoToFreezeCanvas(v) {
             const freezeCanvas = document.getElementById('hybridcut-freeze-canvas');
             if (!freezeCanvas) return;
-            // If freezeCanvas is already visible (e.g. showing a live scrub frame), do NOT overwrite it with the stale video element frame
             if (freezeCanvas.style.display === 'block' && freezeCanvas.width > 0 && freezeCanvas.height > 0) {
                 return;
             }
@@ -281,7 +263,6 @@
             if (video.dataset && video.dataset.hasVideo === 'false') {
                 return;
             }
-            // Do not paint static preview frames over active, non-reloading playback
             if (!video.paused && !video.ended && !this._streamReloading && !this.isDragging && !this.isScrubbing && !video._shouldAutoPlay) {
                 return;
             }
@@ -301,7 +282,6 @@
             this._nextFrameTarget = null;
             this._nextFrameAccurate = false;
 
-            // Fast reference-frame scrub (mode 2) during drag; exact frame extraction on click/step/release
             const fastMode = forceAccurate ? 'exact' : '2';
 
             const url = 'http://127.0.0.1:' + port + '/frame?path=' + encodeURIComponent(filePath) +
@@ -367,9 +347,6 @@
             this._requestPreviewFrame(video, targetSec, forceAccurate);
         },
 
-        // Live-stream (MKV etc.) mouse drag: nearest keyframe via ffmpeg, ~5-7x faster than decoding
-        // to the exact frame, so the picture keeps up with the mouse. Exact frames still arrive
-        // through _requestPreviewFrame and always win near where the mouse is.
         _requestDragKeyframe(video, targetSec) {
             if (!video || (video.dataset && video.dataset.hasVideo === 'false')) return;
             const filePath = (video.dataset && video.dataset.filePath) ? video.dataset.filePath : '';
@@ -404,7 +381,6 @@
             };
 
             img.onload = () => {
-                // Don't cover an exact frame with a keyframe while the mouse is still near it.
                 const nearExact = self._lastAccurateTime !== null && Math.abs(targetSec - self._lastAccurateTime) < 1.0;
                 if (!self.isDragging || nearExact || reqSeq < self._minValidScrubSeq || reqSeq < self._lastPaintedSeq) {
                     finish();
@@ -510,9 +486,6 @@
                 const endFramePreviews = endSrc.indexOf('/stream?') !== -1 ||
                     Boolean(video && video.dataset && video.dataset.scrubFrames === '1');
                 if (this._dragMoved && endFramePreviews) {
-                    // Frames still decoding for earlier drag positions would flash one after another
-                    // on release. Drop them and fetch the release frame immediately instead of
-                    // queueing it behind them.
                     this._minValidScrubSeq = (this._scrubSeq || 0) + 1;
                     this._frameLoading = false;
                     this._nextFrameTarget = null;
@@ -586,8 +559,6 @@
                 const isLiveStream = src.indexOf('/stream?') !== -1;
                 let target = this.getCurrentTime();
 
-                // Only wrap back to Frame 1 when the playhead is genuinely at the end of the timeline
-                // (never when v.ended fired prematurely mid-stream).
                 const atEndOfMedia = (dur > 0) ? (target >= dur - 0.15) : Boolean(v.ended);
                 if (atEndOfMedia) {
                     target = 0;
@@ -598,8 +569,6 @@
                     }
                 }
 
-                // Play Cuts Only: if starting playback inside an excluded gap (or after the last clip),
-                // jump straight to the next kept clip (or wrap to the first kept clip).
                 if (this._skipGapsEnabled && this._cutRanges && this._cutRanges.length > 0) {
                     const jumpTarget = this._resolveSkipGapsStart(target);
                     if (jumpTarget !== null) {
@@ -714,11 +683,9 @@
                 this.setInitialSeek(window.__pendingProjectSeek);
             }
 
-            // Global mouse move listener for dragging playhead & panning
             window.addEventListener('mousemove', (e) => {
                 this.lastMouseX = e.clientX;
 
-                // Safety guard: If mouse buttons are released, terminate any active or pending drag immediately!
                 if ((this.isDragging || this._pendingDrag) && typeof e.buttons === 'number' && (e.buttons & 1) === 0) {
                     this.endDrag();
                     return;
@@ -758,7 +725,6 @@
                 }
             }, { passive: false });
 
-            // Global mouse up listeners on both window and document
             const onMouseUp = () => this.endDrag();
             window.addEventListener('mouseup', onMouseUp);
             document.addEventListener('mouseup', onMouseUp);
@@ -770,19 +736,16 @@
                 }
             });
 
-            // Delegate track mousedown (scrubbing & selecting)
             document.addEventListener('mousedown', (e) => {
                 const track = e.target.closest('#timeline-track-container');
                 if (!track) return;
 
-                // Don't drag playhead if clicking interactive input or button
                 if (e.target.closest('input, button')) {
                     return;
                 }
 
                 this.bindVideo();
 
-                // Middle click or Alt+click: Pan timeline
                 if (e.button === 1 || (e.button === 0 && e.altKey)) {
                     e.preventDefault();
                     this.isPanning = true;
@@ -794,15 +757,12 @@
                     return;
                 }
 
-                // Primary click: start scrubbing immediately, and perform final seek on mouseup
                 if (e.button === 0) {
                     e.preventDefault();
                     const video = document.getElementById('hybridcut-video');
                     const isPlaying = Boolean(video && !video.paused && !video.ended);
                     this._wasPlayingBeforeDrag = isPlaying;
                     if (isPlaying && video) {
-                        // Temporary pause while the playhead is dragged; playback resumes on release,
-                        // so the play button must keep showing "playing".
                         video._pausedForScrub = true;
                         video.pause();
                     }
@@ -815,7 +775,6 @@
                     const time = this.getTimeFromClientX(e.clientX);
                     this.smoothSeek(time, false, false);
 
-                    // Check if clicked directly on a cut segment
                     const segEl = e.target.closest('[id^="segment-"]');
                     if (segEl) {
                         const segId = segEl.id.replace('segment-', '');
@@ -830,7 +789,6 @@
                 }
             });
 
-            // Double click on segment to play it in-to-out
             document.addEventListener('dblclick', (e) => {
                 const segEl = e.target.closest('[id^="segment-"]');
                 if (segEl && window.__sendTimelinePlaySegment) {
@@ -841,7 +799,6 @@
                 }
             });
 
-            // Mouse wheel listener with playhead-centered zoom
             document.addEventListener('wheel', (e) => {
                 const scrollContainer = e.target.closest('#timeline-scroll-container');
                 if (!scrollContainer) return;
@@ -866,13 +823,11 @@
             window.addEventListener('keydown', (e) => {
                 const tag = (document.activeElement && document.activeElement.tagName) || '';
                 if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
-                    return; // Ignore shortcuts while editing inputs
+                    return;
                 }
-                // Nothing may change behind an open window.
                 const app = document.getElementById('hc-app');
                 if (app && app.dataset.windowOpen === '1') return;
                 const key = e.key;
-                // Ctrl/Alt combinations belong to the app (Ctrl+O opens a file, it doesn't set Out).
                 if ((e.ctrlKey || e.metaKey || e.altKey) && !key.startsWith('Arrow')) {
                     return;
                 }
@@ -974,7 +929,6 @@
                 this.stopArrowScrub();
             });
 
-            // Watch for video element mount & canvas container (debounced & short-circuited when already bound)
             let bindRaf = null;
             const observer = new MutationObserver(() => {
                 const v = document.getElementById('hybridcut-video');
@@ -997,7 +951,6 @@
             this.bindVideoOrientation();
         },
 
-        // Continuous arrow scrub loop running at ~28 updates/sec
         startArrowScrubLoop() {
             if (this.arrowRafId !== null) return;
             this.isScrubbing = true;
@@ -1017,7 +970,7 @@
                 const isShift = self.arrowShift;
                 const dur = self.getDuration();
                 const cur = self.currentTime;
-                const minInterval = 35; // ~28 updates/sec
+                const minInterval = 35;
 
                 if (now - self.lastScrubTick >= minInterval) {
                     self.lastScrubTick = now;
@@ -1192,7 +1145,6 @@
                 return true;
             }
 
-            // Reached the end of the final kept clip: pause cleanly at its Out point.
             const lastEnd = ranges[ranges.length - 1].end;
             video._shouldAutoPlay = false;
             video.pause();
@@ -1376,8 +1328,6 @@
                 self._streamRate = self._playbackRate || video.playbackRate || 1.0;
             }
 
-            // opts.noCapture: don't snapshot the current native frame to cover the switch (used when
-            // that frame is the problem, e.g. black), show the exact ffmpeg frame instead.
             const fallbackToLiveStream = (reason, opts) => {
                 if (!video || video._fellBackToStream) return false;
                 const src = video.getAttribute('src') || video.src || '';
@@ -1442,9 +1392,6 @@
             };
             video._fallbackToLiveStream = fallbackToLiveStream;
 
-            // Some files decode to black frames in the native player without raising an error. Once
-            // per file, compare the first native frame with the opening picture ffmpeg made (taken at
-            // the start): picture there but pure black natively -> play this file through the stream.
             const nativeFrameMean = (el, w, h) => {
                 const c = document.createElement('canvas');
                 c.width = 32;
@@ -1470,9 +1417,8 @@
                     finishBlackCheck(false);
                     return;
                 }
-                if (!video.videoWidth || video.readyState < 2) return; // not decoded yet, checked again later
+                if (!video.videoWidth || video.readyState < 2) return;
                 const poster = document.getElementById('hybridcut-initial-poster');
-                // Only at the start, where the opening picture was taken.
                 const atStart = (video.currentTime || 0) <= 0.5 && (self.currentTime || 0) <= 0.5 &&
                     typeof self._pendingSeek !== 'number' && typeof window.__pendingProjectSeek !== 'number';
                 if (!atStart || !poster || !poster.complete || !poster.naturalWidth) {
@@ -1486,7 +1432,6 @@
                     const videoMean = nativeFrameMean(video);
                     if (posterMean > 20 && videoMean < 2) {
                         console.warn('[HybridCut Player] Native frames are black (' + videoMean.toFixed(1) + ' vs ' + posterMean.toFixed(1) + ')');
-                        // The opening picture stays up until the exact ffmpeg frame replaces it.
                         video._blackCheckPending = false;
                         fallbackToLiveStream('native frames are black', { noCapture: true });
                         return;
@@ -1496,7 +1441,6 @@
             };
             const scheduleNativeBlackCheck = () => {
                 if (video._blackChecked) return;
-                // Wait for a frame the native player actually presented.
                 if (typeof video.requestVideoFrameCallback === 'function') {
                     video.requestVideoFrameCallback(() => checkNativeBlack());
                     setTimeout(checkNativeBlack, 1500);
@@ -1512,7 +1456,6 @@
                     Boolean(video.dataset && video.dataset.hasVideo === 'true') &&
                     Boolean(document.getElementById('hybridcut-initial-poster'));
                 if (video._blackCheckPending) {
-                    // Never hold the opening picture for long if the check can't run.
                     setTimeout(() => {
                         if (video._blackCheckPending) {
                             checkNativeBlack();
@@ -1525,9 +1468,6 @@
                 }
             }
 
-            // Audio sidecar: the picture plays natively from the file, but its
-            // audio codec (AC3 / E-AC3 / DTS...) isn't supported, so ffmpeg streams just the audio
-            // into a hidden <audio> element kept in sync with the video while playing.
             const sidecarActive = () => video.dataset && video.dataset.audioSidecar === '1' &&
                 (video.getAttribute('src') || video.src || '').indexOf('/file?') !== -1;
             const getSidecar = () => {
@@ -1539,14 +1479,13 @@
                     a.preload = 'auto';
                     a.style.display = 'none';
                     document.body.appendChild(a);
-                    // Route it through the player's stereo repair if one is active.
                     if (window.__hcApplyAudioRepair) window.__hcApplyAudioRepair();
                 }
                 return a;
             };
             const stopSidecar = () => {
                 const a = document.getElementById('hybridcut-audio-sidecar');
-                if (a && a._owner && a._owner !== video) return; // belongs to a newer file
+                if (a && a._owner && a._owner !== video) return;
                 if (a) {
                     if (a._startTimer) { clearTimeout(a._startTimer); a._startTimer = null; }
                     a.oncanplay = null;
@@ -1557,8 +1496,6 @@
                     try { a.load(); } catch (e) {}
                 }
             };
-            // ffmpeg needs a moment before audio flows, so the stream starts a little *ahead* of the
-            // picture and is held until the video reaches that point -> audio and picture start together.
             let sidecarLead = 0.6;
             const startSidecar = () => {
                 if (!sidecarActive()) return;
@@ -1589,9 +1526,9 @@
                             if (a._owner === video && !video.paused && !video.seeking) a.play().catch(() => {});
                         }, waitSec * 1000);
                     } else if (waitSec > -0.25) {
-                        a.play().catch(() => {}); // slightly late: drift correction catches up
+                        a.play().catch(() => {});
                     } else {
-                        sidecarLead = Math.min(3.0, sidecarLead + 0.6); // ffmpeg slower here: start further ahead
+                        sidecarLead = Math.min(3.0, sidecarLead + 0.6);
                         startSidecar();
                     }
                 };
@@ -1610,11 +1547,9 @@
                 const a = document.getElementById('hybridcut-audio-sidecar');
                 if (a && a.getAttribute('src') && !video.paused) startSidecar();
             });
-            // Keep audio locked to the picture: small drift is corrected by nudging the audio speed,
-            // large drift restarts it at the video position.
             const sidecarSync = setInterval(() => {
                 if (!video.isConnected || document.getElementById('hybridcut-video') !== video) {
-                    clearInterval(sidecarSync); // this <video> was replaced by a new file
+                    clearInterval(sidecarSync);
                     return;
                 }
                 const a = document.getElementById('hybridcut-audio-sidecar');
@@ -1623,9 +1558,9 @@
                     stopSidecar();
                     return;
                 }
-                if (a.paused || a.readyState < 3) return; // waiting for its start point
+                if (a.paused || a.readyState < 3) return;
                 const base = video.playbackRate || 1.0;
-                const drift = (a._offset + a.currentTime) - video.currentTime; // + = audio ahead
+                const drift = (a._offset + a.currentTime) - video.currentTime;
                 if (Math.abs(drift) > 1.0) {
                     startSidecar();
                 } else if (drift < -0.05) {
@@ -1652,8 +1587,6 @@
                     if (video.paused && Math.abs(pos - (self.currentTime || 0)) > 0.08) {
                         return false;
                     }
-                    // Paused: keep the sharp exact frame on screen. The re-encoded stream is lower
-                    // quality, so it only takes over when playback starts ('playing' hides the canvas).
                     const fc = document.getElementById('hybridcut-freeze-canvas');
                     if (video.paused && !video._shouldAutoPlay && fc && fc.style.display === 'block') {
                         return false;
@@ -1748,7 +1681,6 @@
                 applyInitialSeek();
             }
 
-            // Hook up SmoothSeek seeked callback
             video.addEventListener('seeked', () => {
                 if (self._nativeSeekBridgeTimer) {
                     clearTimeout(self._nativeSeekBridgeTimer);
@@ -1783,18 +1715,15 @@
                     this.hideInitialPoster();
                 }
 
-                // During active playback, the 60fps requestAnimationFrame loop drives the playhead smoothly
                 if (!video.paused && !video.ended) return;
 
                 const t = (this._streamOffset || 0) + video.currentTime;
                 if (this.currentTime > 0.05 && video.currentTime === 0 && !video.ended && (this._streamOffset || 0) === 0) {
                     return;
                 }
-                // While paused (and not at EOF), timeline.currentTime is authoritative; ignore stale element timestamps
                 if (video.paused && !video.ended && Math.abs(t - this.currentTime) > 0.05) {
                     return;
                 }
-                // Paused on the tiny frame-exact nudge (_nativeSeekTime): keep the exact frame time.
                 if (video.paused && !video.ended && Math.abs(t - this.currentTime) < 0.0025) {
                     return;
                 }
@@ -1833,7 +1762,6 @@
                     if (!self.isDragging && !self.isScrubbing && !video.seeking && !self._streamReloading && !self._streamReloadTimer && self._seekTo === undefined) {
                         const t = (self._streamOffset || 0) + video.currentTime;
                         if (!(self.currentTime > 0.05 && video.currentTime === 0 && !video.ended && (self._streamOffset || 0) === 0)) {
-                            // Monotonic guard: ensure playhead advances smoothly without backward micro-jitter
                             if (t >= self.currentTime || (self.currentTime - t) > 0.5) {
                                 if (self.activePlaySegment && t >= self.activePlaySegment.end) {
                                     const endTime = self.activePlaySegment.end;
@@ -1886,8 +1814,6 @@
                     ? Math.min(dur, this.activePlaySegment.end)
                     : dur;
 
-                // Safety net: if a live fMP4 stream connection ever closes early before reaching
-                // the real end of media (or clip segment end), seamlessly continue from endedTime.
                 if (isLiveStream &&
                     !this.isDragging &&
                     !this.isScrubbing &&
@@ -1924,7 +1850,7 @@
 
             video.addEventListener('pause', () => {
                 if (video._shouldAutoPlay || video._pausedForScrub) {
-                    return; // Transient pause (stream reload, or playhead drag that resumes on release)
+                    return;
                 }
                 this._pausedSince = Date.now();
                 this._clearPlayWatchdog();
@@ -1937,8 +1863,6 @@
                     this.segmentRafId = null;
                 }
                 const pausedTime = this.getCurrentTime();
-                // WebKitGTK stops a frame or two after the time it reports: go back to the frame that
-                // the playhead shows.
                 if (/Linux/.test(navigator.userAgent) && (video.getAttribute('src') || '').indexOf('/file?') !== -1) {
                     const fps = this.getFps();
                     const shown = Math.round(pausedTime * fps) / fps;
@@ -1999,15 +1923,12 @@
                 targetOffset = Math.max(0, dur - 0.05);
             }
 
-            // Avoid restarting the exact same stream if it is already actively loading
             if (!forceReload && this._streamReloading && Math.abs(targetOffset - (this._streamOffset || 0)) < 0.02) {
                 return;
             }
 
-            // Clear pending seek timers without aborting in-flight freezeCanvas preview frames
             this._clearSeekQueue(false);
 
-            // Preserve current frame on overlay canvas so player smoothly transitions without black flashes
             this.captureVideoToFreezeCanvas(v);
 
             const token = ++this._streamLoadToken;
@@ -2061,8 +1982,6 @@
                     this.hideInitialPoster();
                     return false;
                 }
-                // Releasing after a click re-seeks to the frame that's already being decoded;
-                // assigning currentTime again would restart that seek from scratch.
                 const alreadySeekingThere = video.seeking && this._nativeSeekTarget !== null &&
                     Math.abs(this._nativeSeekTarget - clamped) < 1e-6;
                 if (!alreadySeekingThere) {
@@ -2076,7 +1995,6 @@
                     }
                 }
                 if (video.paused && !video._shouldAutoPlay && (video.seeking || video.readyState < 2)) {
-                    // Only if the native player is truly stuck, switch this file to the ffmpeg stream.
                     const self = this;
                     this._nativeSeekBridgeTimer = setTimeout(() => {
                         self._nativeSeekBridgeTimer = null;
@@ -2112,16 +2030,11 @@
             return true;
         },
 
-        // Native <video> shows the frame whose [pts, pts + duration) contains currentTime. Timeline
-        // times are k/fps and can round just below frame k (0.0333 < 1/30), showing frame k-1.
-        // A tiny forward nudge always selects frame k.
         _nativeSeekTime(t) {
             const fps = this.getFps();
             return t + Math.min(0.001, 0.25 / fps);
         },
 
-        // Coalesce native seeks during dragging to one in-flight seek so hardware decode
-        // presents frames smoothly without queueing stale requests.
         _seekNativeDuringScrub(video, target) {
             if (!video) return;
             if (video.readyState < 1) {
@@ -2152,7 +2065,6 @@
             }
         },
 
-        // SmoothSeek queueing mechanism
         smoothSeek(targetTime, notifyRust = true, immediateOverride = null) {
             this._pendingSeek = null;
             if (typeof window.__pendingProjectSeek !== 'undefined') {
@@ -2178,7 +2090,6 @@
             if (video) {
                 const src = video.getAttribute('src') || video.src || '';
                 const isLiveStream = src.indexOf('/stream?') !== -1;
-                // MP4/MOV play natively but keep the ffmpeg drag previews they always had.
                 const framePreviews = isLiveStream || Boolean(video.dataset && video.dataset.scrubFrames === '1');
 
                 if (isImmediate) {
@@ -2188,11 +2099,7 @@
                         this._armSeekWatchdog(300);
                     }
                 } else {
-                    // Always render live decoded scrub frames onto freezeCanvas via /frame during drag.
-                    // A plain click (mouse not moved yet) gets the exact frame right away.
                     if (framePreviews && this.isDragging && this._dragMoved) {
-                        // Mouse drag on a live-stream file: fast keyframe previews follow the mouse,
-                        // plus an accurate frame for wherever the mouse is every ~200ms.
                         this._requestDragKeyframe(video, clamped);
                         if (!this._dragAccurateTimer) {
                             const self = this;
@@ -2207,7 +2114,6 @@
                         this._requestScrubFrame(video, clamped, !(this._dragMoved || this.isScrubbing));
                     }
                     if (!framePreviews) {
-                        // Native file: one seek in flight, always to the latest position.
                         this._seekNativeDuringScrub(video, clamped);
                     }
                 }
@@ -2245,7 +2151,6 @@
         },
 
         updateUiPlayhead(time, force = false) {
-            // While dragging with mouse or keyboard scrubbing, only internal scrub updates can move playhead
             if ((this.isDragging || this.isScrubbing) && !force) return;
 
             this.currentTime = time;
@@ -2427,9 +2332,6 @@
         lastSentTimestamp: 0,
         throttleSendTime(t) {
             const now = Date.now();
-            // Rust state changes re-render the full desktop UI. The timeline itself
-            // already follows every presented frame, so syncing the app state twice
-            // a second keeps commands accurate without interrupting decode.
             if (now - this.lastSentTimestamp > 500 || Math.abs(t - this.lastSentTime) > 1.0) {
                 this.lastSentTimestamp = now;
                 this.lastSentTime = t;
@@ -2460,7 +2362,6 @@
     }
 })();
 
-// Accent Color, Theme & Zoom runtime controllers
 (function () {
     function hexToRgb(hex) {
         let clean = hex.replace('#', '');
@@ -2542,8 +2443,6 @@
         return palette;
     }
 
-    // Accent colors must stay visible on the dark interface: below 3:1 contrast with the dark
-    // background (#18191d), lightness is raised (same hue) until 3:1. Mirrors ensure_visible_accent in state.rs.
     function ensureVisibleAccent(hex) {
         const v = parseInt(hex.slice(1), 16);
         let r = ((v >> 16) & 255) / 255, g = ((v >> 8) & 255) / 255, b = (v & 255) / 255;
@@ -2576,8 +2475,6 @@
         return '#' + out.map(function (c) { return Math.round(Math.max(0, Math.min(1, c)) * 255).toString(16).padStart(2, '0'); }).join('');
     }
 
-    // Light mode only: a darker shade of the same accent (same hue), dark enough to read on the
-    // light gray panels (4.5:1 contrast with #dee1e6). Dark mode keeps the color as chosen.
     function lightModeAccent(hex) {
         const lumOf = function (h) {
             const c = hexToRgb(h).map(function (v) { v = v / 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
@@ -2598,13 +2495,11 @@
 
     window.__applyAccentColor = function (hex) {
         if (!hex || !/^#[0-9a-fA-F]{6}$/.test(hex)) return;
-        // Remembered so switching between dark and light mode can apply the right shade.
         window.__accentChoice = hex;
         const isLight = document.documentElement.classList.contains('light');
         hex = isLight ? lightModeAccent(hex) : ensureVisibleAccent(hex);
         const palette = generateAccentPalette(hex);
         if (isLight) {
-            // Text and thin marks use 300/400 too: same readable shade in light mode.
             const hsl = hexToHsl(hex);
             palette['300'] = hex.toUpperCase();
             palette['400'] = hex.toUpperCase();
@@ -2619,7 +2514,6 @@
             root.style.setProperty('--accent-' + shade + '-rgb', rgb[0] + ', ' + rgb[1] + ', ' + rgb[2]);
         }
         const baseRgb = hexToRgb(hex);
-        // Text on accent-colored buttons: black or white, whichever contrasts more with the accent.
         const lin = function (c) { c = c / 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
         const lum = 0.2126 * lin(baseRgb[0]) + 0.7152 * lin(baseRgb[1]) + 0.0722 * lin(baseRgb[2]);
         root.style.setProperty('--accent-fg', lum > 0.179 ? '#000000' : '#ffffff');
@@ -2648,7 +2542,6 @@
         if (meta) {
             meta.setAttribute('content', isDark ? 'dark' : 'light');
         }
-        // The accent shade depends on the mode.
         if (window.__accentChoice && window.__applyAccentColor) {
             window.__applyAccentColor(window.__accentChoice);
         }

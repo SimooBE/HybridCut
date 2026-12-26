@@ -80,7 +80,6 @@ fn extract_sane_fps(s: &serde_json::Value) -> Option<f64> {
 
 static HEVC_SYSTEM_DECODER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
-/// Setting "Play HEVC with the system decoder". Off: HEVC plays through FFmpeg (see is_media_non_native).
 pub fn set_hevc_system_decoder(on: bool) {
     HEVC_SYSTEM_DECODER.store(on, std::sync::atomic::Ordering::Relaxed);
 }
@@ -117,11 +116,9 @@ pub fn is_media_non_native(
         if !native_video_codecs.contains(&vc.as_str()) {
             return true;
         }
-        // System HEVC decoding turned off in Settings: play it through FFmpeg instead.
         if vc == "hevc" && !HEVC_SYSTEM_DECODER.load(std::sync::atomic::Ordering::Relaxed) {
             return true;
         }
-        // Chromium's H.264 decoder only supports 8-bit 4:2:0 pixel formats
         let pf = vid_pix_fmt.to_lowercase();
         if vc == "h264"
             && !pf.is_empty()
@@ -185,7 +182,7 @@ pub fn probe_video(file_path: &str) -> Result<ProbeResult, String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        cmd.creation_flags(0x08000000);
     }
 
     if let Some(parent) = probe_bin.parent() {
@@ -321,8 +318,6 @@ pub fn probe_video(file_path: &str) -> Result<ProbeResult, String> {
             let tags = s.get("tags");
             if codec_type == "video" && !is_attached_pic && rotation == 0 {
                 if let Some(r_str) = tags.and_then(|t| t.get("rotate")).and_then(|v| v.as_str()) {
-                    // Legacy "rotate" tag is clockwise; store counter-clockwise like the display
-                    // matrix side data below so the exporter can combine it correctly.
                     rotation = -r_str.parse::<i32>().unwrap_or(0);
                 } else if let Some(side_arr) = s.get("side_data_list").and_then(|v| v.as_array()) {
                     for sd in side_arr {
@@ -438,7 +433,6 @@ pub fn probe_video(file_path: &str) -> Result<ProbeResult, String> {
     })
 }
 
-/// Analyzes video packet timestamps to detect variable frame rate (VFR) stability.
 pub fn analyze_framerate_stability(
     file_path: &str,
     declared_fps: f64,
@@ -552,7 +546,7 @@ pub fn analyze_framerate_stability(
 }
 
 struct AstatsSample {
-    status: String, // "silent" | "left_only" | "right_only" | "stereo"
+    status: String,
     left_peak: f64,
     left_rms: f64,
     right_peak: f64,
@@ -591,8 +585,6 @@ fn parse_astats_level(text: &str, channel_num: u32, metric: &str) -> f64 {
     -999.0
 }
 
-/// Analyzes audio channel balance across multiple points of the media timeline.
-/// Detects left-only, right-only, alternating, mono, silent, and stereo audio tracks.
 pub fn detect_audio_channels(
     video_path: &str,
     known_duration: Option<f64>,

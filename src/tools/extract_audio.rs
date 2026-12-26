@@ -15,8 +15,6 @@ use crate::tools::detection::scene::stop_scan;
 use crate::tools::gif::delete_soon;
 use crate::tools::modal::{options, Row, ToolProgressBar};
 
-/// File extension for saving an audio stream without re-encoding.
-/// Each codec goes into a container that accepts it; anything unusual goes into Matroska audio.
 pub fn copy_ext(codec: &str) -> &'static str {
     match codec {
         "aac" | "alac" => "m4a",
@@ -33,8 +31,6 @@ pub fn copy_ext(codec: &str) -> &'static str {
     }
 }
 
-/// "copy", except for sound a WAV file can't hold as it is (some cameras and discs):
-/// that is stored in the way WAV does it, without losing anything.
 pub fn copy_codec(codec: &str) -> &'static str {
     match codec {
         "pcm_s16be" | "pcm_s8" => "pcm_s16le",
@@ -56,7 +52,6 @@ fn file_ext(format: &str, codec: &str) -> &'static str {
     }
 }
 
-/// Sound that can have more than 16 bits. All other sound fits in 16 without losing anything.
 fn needs_24_bit(codec: &str) -> bool {
     matches!(codec, "flac" | "alac" | "truehd" | "mlp")
         || ["pcm_s24", "pcm_s32", "pcm_f32", "pcm_f64", "pcm_bluray", "pcm_dvd"].iter().any(|c| codec.starts_with(c))
@@ -90,20 +85,16 @@ fn track_name(number: usize, track: &StreamMetadata) -> String {
 
 struct Job {
     source: String,
-    /// "0:2": the track to save.
     track: String,
     codec: String,
     format: String,
     bitrate: String,
-    /// Start and end in seconds. None: the entire video.
     range: Option<(f64, f64)>,
-    /// Length of the part that repeats, for a looped clip.
     loop_length: Option<f64>,
     duration: f64,
     out_file: PathBuf,
 }
 
-/// Runs ffmpeg and moves the bar from `bar.0` to `bar.1`. Err: its last lines.
 pub async fn run_step(
     args: &[String],
     length: f64,
@@ -147,7 +138,6 @@ pub async fn run_step(
     if status.is_ok_and(|s| s.success()) { Ok(()) } else { Err(last_lines.join("\n")) }
 }
 
-/// The arguments of each step. A looped clip needs two: its own content first, then the repeats.
 fn build_steps(job: &Job, loop_file: &Path) -> Vec<Vec<String>> {
     let start = || ["-y", "-hide_banner", "-nostats", "-progress", "pipe:2"].map(String::from).to_vec();
     let copy = job.format == "copy";
@@ -155,7 +145,6 @@ fn build_steps(job: &Job, loop_file: &Path) -> Vec<Vec<String>> {
     let codec = codec_args(&job.format, &job.codec, &job.bitrate);
     let mut end_args = Vec::new();
     if job.out_file.extension().is_some_and(|e| e == "wav") {
-        // A normal WAV file can't be larger than 4 GB.
         end_args.extend(["-rf64".to_string(), "auto".to_string()]);
     }
 
@@ -167,9 +156,6 @@ fn build_steps(job: &Job, loop_file: &Path) -> Vec<Vec<String>> {
         None => Vec::new(),
     };
     let mut first = start();
-    // Copy: the range goes after -i. Before -i, ffmpeg seeks to the video keyframe before
-    // the start, and with copy that extra audio would stay in the file. Re-encoding decodes,
-    // so the faster input seek is exact there.
     if !copy {
         first.extend(range.iter().cloned());
     }
@@ -185,14 +171,12 @@ fn build_steps(job: &Job, loop_file: &Path) -> Vec<Vec<String>> {
         first.push(out);
         return vec![first];
     }
-    // Encoded formats go through WAV, so the repeats join without gaps.
     first.extend(codec_args(if copy { "copy" } else { "wav" }, &job.codec, ""));
     first.push(loop_file.to_string_lossy().to_string());
     let mut second = start();
     second.extend(["-stream_loop", "-1", "-i"].map(String::from));
     second.push(loop_file.to_string_lossy().to_string());
     second.extend(["-t".to_string(), format!("{:.6}", job.duration), "-map".to_string(), "0".to_string()]);
-    // FLAC can't be repeated by stream copy; re-encoding FLAC is still lossless.
     let again = copy && job.out_file.extension().is_some_and(|e| e == "flac");
     second.extend(if again { vec!["-c:a".to_string(), "flac".to_string()] } else { codec });
     second.extend(end_args);
@@ -200,7 +184,6 @@ fn build_steps(job: &Job, loop_file: &Path) -> Vec<Vec<String>> {
     vec![first, second]
 }
 
-/// Saves the sound. Ok(false): cancelled.
 async fn extract(
     job: Job,
     cancelled: Arc<AtomicBool>,
@@ -246,7 +229,6 @@ async fn extract(
         crate::media::command_log::complete_command(&log_id, Some(format!("Saved to {}", job.out_file.display())));
     }
     progress.set(100.0);
-    // Finished: only the temporary file still has to go.
     unfinished.borrow_mut().retain(|f| f != &job.out_file);
     Ok(true)
 }
@@ -289,7 +271,6 @@ pub fn AudioExtractModal(video: VideoMetadata, active_segment: Option<Segment>, 
     let ext = file_ext(&format.read(), &codec);
     let range = clip.as_ref().filter(|_| *part.read() == "clip").map(|c| (c.start, c.end));
     let duration = range.map_or(video.duration, |(from, to)| to - from);
-    // Out point of the clip's own content, when it was looped with "Loop clip".
     let loop_length = clip
         .as_ref()
         .filter(|_| *part.read() == "clip")

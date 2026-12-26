@@ -3,7 +3,6 @@ use dioxus::prelude::*;
 use crate::components::modals::settings_modal::general_tab::Choice;
 use crate::tools::modal::{options, Row};
 
-/// Turns and flips the video in the player and in the next export.
 #[component]
 pub fn VideoRotateModal(
     video_path: String,
@@ -15,7 +14,6 @@ pub fn VideoRotateModal(
 ) -> Element {
     let mut degrees = use_signal(|| rotate_deg);
     let mut flip = use_signal(|| if flip.is_empty() { "none".to_string() } else { flip.clone() });
-    // The frame at the playhead. None: still loading. Some(None): there is no picture.
     let mut frame = use_signal(|| None::<Option<String>>);
     use_hook(move || {
         spawn(async move {
@@ -33,7 +31,6 @@ pub fn VideoRotateModal(
         "vertical" => "scaleY(-1) ",
         _ => "",
     };
-    // Turned sideways, the picture's width becomes its height: it must fit the box that way.
     let limits = if sideways { "max-width: 240px; max-height: 560px;" } else { "max-width: 100%; max-height: 240px;" };
 
     let quiet_button = "px-4 py-2 text-xs font-semibold text-zinc-400 hover:text-white hover:bg-zinc-800 rounded-md transition cursor-pointer";

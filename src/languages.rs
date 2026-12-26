@@ -1,6 +1,3 @@
-//! Languages of audio and subtitle tracks, with the codes that video files store.
-
-/// (name, three-letter code, two-letter code or "")
 const LANGUAGES: &[(&str, &str, &str)] = &[
     ("Abkhazian", "abk", "ab"), ("Afar", "aar", "aa"), ("Afrikaans", "afr", "af"), ("Akan", "aka", "ak"),
     ("Albanian", "sqi", "sq"), ("American Sign Language", "ase", ""), ("Amharic", "amh", "am"),
@@ -61,12 +58,10 @@ const LANGUAGES: &[(&str, &str, &str)] = &[
     ("Zulu", "zul", "zu"),
 ];
 
-/// Shown first in the list.
 const COMMON: &[&str] = &[
     "eng", "fra", "spa", "deu", "ita", "por", "rus", "ara", "hin", "jpn", "kor", "zho", "tur", "pol", "nld",
 ];
 
-/// Other names and older codes for languages in the list.
 const ALSO: &[(&str, &str)] = &[
     ("alb", "sqi"), ("arm", "hye"), ("baq", "eus"), ("bur", "mya"), ("chi", "zho"), ("cze", "ces"), ("dut", "nld"),
     ("fre", "fra"), ("geo", "kat"), ("ger", "deu"), ("gre", "ell"), ("ice", "isl"), ("mac", "mkd"), ("mao", "mri"),
@@ -78,17 +73,14 @@ const ALSO: &[(&str, &str)] = &[
     ("português", "por"), ("portugues", "por"),
 ];
 
-/// All languages as (code, name), in alphabetical order.
 pub fn all() -> impl Iterator<Item = (&'static str, &'static str)> {
     LANGUAGES.iter().map(|(name, code, _)| (*code, *name))
 }
 
-/// The languages used most, as (code, name).
 pub fn common() -> impl Iterator<Item = (&'static str, &'static str)> {
     COMMON.iter().filter_map(|code| all().find(|(c, _)| c == code))
 }
 
-/// Three-letter code for a name or code someone typed, or that a video has. None: not in the list.
 pub fn code_of(text: &str) -> Option<&'static str> {
     let text = text.trim().to_lowercase();
     if text.is_empty() {
@@ -101,8 +93,6 @@ pub fn code_of(text: &str) -> Option<&'static str> {
         .or_else(|| ALSO.iter().find(|(other, _)| *other == text).map(|(_, code)| *code))
 }
 
-/// The language in the name of an audio or subtitle file: "Movie.en.srt", "Movie_2_sound_eng.ac3" or
-/// "French.srt". Files like AC3, MP3 and SRT have no other place for it.
 pub fn in_file_name(name: &str) -> Option<&'static str> {
     let is_separator = |c: char| !c.is_alphanumeric();
     let mut words: Vec<(char, &str)> = Vec::new();
@@ -117,15 +107,12 @@ pub fn in_file_name(name: &str) -> Option<&'static str> {
         before = separator;
         rest = &rest[end + separator.len_utf8()..];
     }
-    // From the end: "The French Movie.en.srt" is English.
     words.iter().rev().find_map(|(before, word)| {
-        // Short words can also be codes ("it", "her", "cat"): only after a separator that names use for codes.
         let can_be_code = matches!(before, '.' | '_' | '[' | '(');
         if word.chars().count() > 3 || can_be_code { code_of(word) } else { None }
     })
 }
 
-/// What a video file stores for a language: its code, and a name when there is no code for it.
 pub fn stored_as(language: &str) -> (String, Option<String>) {
     let language = language.trim();
     if language.is_empty() || language == "und" {
@@ -134,11 +121,9 @@ pub fn stored_as(language: &str) -> (String, Option<String>) {
     if let Some(code) = code_of(language) {
         return (code.to_string(), None);
     }
-    // Three small letters: a code that is not in the list. There are thousands of them.
     if language.len() == 3 && language.bytes().all(|b| b.is_ascii_lowercase()) {
         return (language.to_string(), None);
     }
-    // "pt-BR": the language has a code, the region goes into the name.
     let known = language.split_once('-').and_then(|(first, _)| code_of(first));
     (known.unwrap_or("und").to_string(), Some(language.to_string()))
 }

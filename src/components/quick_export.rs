@@ -3,9 +3,6 @@ use crate::state::{ExportSettings, Preset, VideoMetadata};
 use dioxus::prelude::*;
 use std::path::Path;
 
-/// Copies a preset's format and encoding choices onto the current export settings.
-/// Everything tied to the loaded video (tracks, output folder, file name, clips mode, crop,
-/// rotation, color, thumbnail) stays as it is.
 pub fn apply_preset_encoding(current: &ExportSettings, preset: &ExportSettings) -> ExportSettings {
     let mut s = current.clone();
     s.mode = preset.mode.clone();
@@ -42,7 +39,6 @@ fn container_label(container: &str) -> String {
     }
 }
 
-/// Same folder rule as the export job itself.
 fn output_folder(meta: &VideoMetadata, settings: &ExportSettings, default_export_dir: &str) -> String {
     let source_dir = || {
         Path::new(&meta.file_path)
@@ -61,8 +57,6 @@ fn output_folder(meta: &VideoMetadata, settings: &ExportSettings, default_export
     }
 }
 
-/// Header button: pick an export preset and export right away, without the Export window.
-/// `settings` must already carry the current rotation and flip.
 #[component]
 pub fn QuickExport(
     metadata: Option<VideoMetadata>,
@@ -82,7 +76,6 @@ pub fn QuickExport(
             is_open.set(false);
             return;
         }
-        // Reload so presets saved in the Export window show up here.
         let list = crate::state::load_presets();
         let pick = list
             .iter()
@@ -95,7 +88,6 @@ pub fn QuickExport(
         is_open.set(true);
     };
 
-    // What would be exported with the selected preset.
     let meta = metadata.clone().unwrap_or_default();
     let chosen: Option<Preset> = {
         let sel = selected_id.read().clone();
@@ -108,7 +100,6 @@ pub fn QuickExport(
         let mut s = apply_preset_encoding(&settings, &p.settings);
         let reasons = reencode_reasons_for(&meta, &s, &crop_mode);
         if !reasons.is_empty() && s.mode != "accurate" {
-            // Same rule as the Export window: these need a full re-encode.
             s.mode = "accurate".to_string();
             if s.audio_action == "copy" {
                 s.audio_action = "aac".to_string();
@@ -138,7 +129,6 @@ pub fn QuickExport(
             }
 
             if *is_open.read() && has_file {
-                // Click outside closes
                 div {
                     class: "fixed inset-0 z-40 bg-transparent",
                     onclick: move |_| is_open.set(false),

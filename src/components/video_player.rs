@@ -38,29 +38,17 @@ pub fn VideoPlayer(
     on_take_snapshot: EventHandler<()>,
     #[props(default)]
     audio_channel_repair: Option<String>,
-    /// Content for the left side of the transport bar (the editable playhead time/frame).
     #[props(default)]
     transport_left: Option<Element>,
-    /// Clips marked "Mute Audio for this cut" (start, end in seconds): silent while playing.
     #[props(default)]
     muted_ranges: Vec<(f64, f64)>,
-    /// Kept clip ranges (start, end in seconds) for "Play Cuts Only" (skip excluded gaps).
     #[props(default)]
     cut_ranges: Vec<(f64, f64)>,
-    /// Notifies the parent when the user selects a different audio track (e.g. to update waveform).
     #[props(default)]
     on_change_audio_track: EventHandler<usize>,
 ) -> Element {
-    // Live audio routing in the player: stereo repair and muted clips. Re-runs when the repair
-    // mode, the muted clips or the file change. Sound goes element -> repair gains -> clip-mute
-    // gain -> speakers. Applied to the <video> and, in sidecar mode, to the hidden <audio> that
-    // carries the sound (timeline.js calls __hcApplyAudioRepair when it creates that element).
-    // Elements are only routed through Web Audio once a repair or a muted clip exists.
     let repair_file = metadata.as_ref().map(|m| m.file_path.clone()).unwrap_or_default();
 
-    // Audio track and subtitle track picked in the player (preview only; the export uses the
-    // tracks chosen in the Export window). Each choice is stored with its file, so another file
-    // starts with the first audio track and subtitles off.
     let mut audio_track_sel = use_signal(|| (String::new(), 0usize));
     let mut subtitle_sel = use_signal(|| (String::new(), None::<usize>));
     let mut show_tracks_popover = use_signal(|| false);
@@ -80,7 +68,6 @@ pub fn VideoPlayer(
     use_effect(use_reactive((&repair_file,), move |_| {
         show_tracks_popover.set(false);
     }));
-    // Dismiss the Tracks popover when the window loses focus, moves, resizes, or titlebar is clicked.
     dioxus::desktop::use_wry_event_handler(move |event, _| {
         if let dioxus::desktop::tao::event::Event::WindowEvent { event, .. } = event {
             let should_dismiss = matches!(
@@ -134,7 +121,6 @@ pub fn VideoPlayer(
             n
         ));
     }));
-    // (audio stream list, text subtitle list) for the track popover: (stream index among that kind, single-line label).
     let (audio_choices, subtitle_choices): (Vec<(usize, String)>, Vec<(usize, String)>) = {
         let mut audio = Vec::new();
         let mut subs = Vec::new();
@@ -182,7 +168,6 @@ pub fn VideoPlayer(
                     }
                     audio.push((n, label));
                 } else if st.codec_type == "subtitle" {
-                    // Only text subtitles can be shown; picture subtitles (DVD/Blu-ray) are export-only.
                     if matches!(st.codec_name.as_str(), "subrip" | "srt" | "ass" | "ssa" | "mov_text" | "webvtt" | "text") {
                         let mut label = format!("Subtitles {}{}", subs.len() + 1, lang);
                         if let Some(t) = clean_title {
@@ -241,7 +226,6 @@ pub fn VideoPlayer(
                         var els = [document.getElementById('hybridcut-video'), document.getElementById('hybridcut-audio-sidecar')];
                         els.forEach(function(el) {{
                             if (!el) return;
-                            // Nothing to do and never touched: leave the normal audio path alone.
                             if (!needed && !el._hcGains) return;
                             if (!el._hcGains) {{
                                 try {{
@@ -289,7 +273,6 @@ pub fn VideoPlayer(
                                 g.ll.gain.value = 1.0; g.lr.gain.value = 0.0; g.rl.gain.value = 0.0; g.rr.gain.value = 1.0;
                             }}
                         }});
-                        // Muted clips: every frame, silence the sound while the playhead is inside one.
                         if (needed && !window.__hcClipMuteLoop) {{
                             window.__hcClipMuteLoop = true;
                             var tick = function() {{
@@ -340,7 +323,6 @@ pub fn VideoPlayer(
     let mut is_detecting_black_borders = use_signal(|| false);
     let mut is_no_borders = use_signal(|| false);
 
-    // Auto-detect black borders when black-borders crop mode is active
     use_effect(use_reactive((&crop_mode, &metadata), move |(cm, meta)| {
         if cm == "black-borders" {
             if let Some(m) = meta {
@@ -373,7 +355,6 @@ pub fn VideoPlayer(
         }
     }));
 
-    // Setup crop & color grading IPC bridge with webview
     use_hook(|| {
         let on_change_custom_crop = on_change_custom_crop.clone();
         let on_change_crop_pos = on_change_crop_pos.clone();
@@ -434,7 +415,6 @@ pub fn VideoPlayer(
         });
     });
 
-    // Synchronize color grading state to WebGL2 preview engine
     use_effect(use_reactive(
         (
             &color_grade,
@@ -462,7 +442,6 @@ pub fn VideoPlayer(
         },
     ));
 
-    // Synchronize crop state to client-side overlay controller
     let orientation = (rotate_deg, flip.clone());
     use_effect(use_reactive((&crop_mode, &custom_crop, &crop_position, &black_border_crop, &is_detecting_black_borders, &is_no_borders, &metadata, &orientation),
         move |(cm, cc, cp, bbc, is_det, is_no, meta, (deg, flip))| {
@@ -549,9 +528,6 @@ pub fn VideoPlayer(
         let has_vid = meta.video_codec != "none" && !meta.video_codec.is_empty();
         let has_vid_flag = if has_vid { "1" } else { "0" };
         let has_aud_flag = if meta.has_audio { "1" } else { "0" };
-        // MP4/MOV/MKV/WebM whose codecs WebView2 decodes itself play natively
-        // (original quality while playing and paused). Everything else keeps using the ffmpeg live
-        // stream. If native playback fails at runtime, timeline.js falls back to the stream automatically.
         let ext = std::path::Path::new(&meta.file_path)
             .extension()
             .and_then(|e| e.to_str())
@@ -567,24 +543,16 @@ pub fn VideoPlayer(
             .unwrap_or_default()
             .to_ascii_lowercase();
         let native_container = matches!(ext.as_str(), "mkv" | "webm" | "mp4" | "m4v" | "mov");
-        // MP4/MOV used to go through the stream: keep their drag previews (ffmpeg frames) exactly as
-        // before. Only playback and the paused frame come from the native player.
         let mp4_family = matches!(ext.as_str(), "mp4" | "m4v" | "mov");
         let native_video = match vcodec.as_str() {
-            // Chromium's H.264 decoder only handles 8-bit 4:2:0
             "h264" => v_pix_fmt.is_empty() || v_pix_fmt == "yuv420p" || v_pix_fmt == "yuvj420p",
             "vp8" | "vp9" | "av1" => true,
-            // HEVC (incl. 10-bit) is decoded by the GPU through WebView2 on most current PCs. If this
-            // machine can't, the player errors and timeline.js falls back to the ffmpeg stream.
             "hevc" => true,
             _ => false,
         };
         let native_audio = !meta.has_audio
             || matches!(acodec.as_str(), "aac" | "mp3" | "opus" | "vorbis" | "flac");
-        // Show the picture natively whenever the video codec is supported. If the
-        // audio isn't (AC3/E-AC3/DTS...), ffmpeg plays just the audio alongside (timeline.js).
         let play_natively = has_vid && native_container && native_video;
-        // A track other than the first also plays through the sidecar (the native player can't switch).
         let audio_sidecar = play_natively && (!native_audio || audio_track_n > 0);
         let use_live_stream = !play_natively
             && (has_vid
@@ -693,8 +661,6 @@ pub fn VideoPlayer(
                     let _ = dioxus::document::eval(js);
                 },
 
-                // Status overlay (top-left): only shown when rotation/flip, colour grading or audio
-                // channel repair is active. The playhead time lives in the transport bar.
                 if metadata.is_some() && (has_orientation || color_grade.is_active() || repair_label.is_some()) {
                     div { class: "absolute top-3 left-3 px-2 py-1 bg-zinc-950/70 rounded text-xs text-zinc-200 z-20 pointer-events-none flex items-center gap-2",
                         if has_orientation {
@@ -724,10 +690,8 @@ pub fn VideoPlayer(
                     div { class: "absolute inset-0 bg-white/40 pointer-events-none z-30 transition-opacity duration-300" }
                 }
 
-                // Video Display Elements with Live Orientation Transform & Smooth Animation
                 if let Some(ref meta) = metadata {
                     div { class: "absolute inset-0 flex items-center justify-center pointer-events-none overflow-hidden",
-                        // Subtitle text (filled by timeline.js setSubtitleUrl)
                         div {
                             id: "hybridcut-subs",
                             style: "position: absolute; left: 0; right: 0; bottom: 7%; z-index: 30; padding: 0 6%; text-align: center; white-space: pre-line; color: #fff; font-size: clamp(14px, 2.8vh, 30px); line-height: 1.3; font-weight: 600; text-shadow: 0 0 4px #000, 0 0 2px #000, 1px 1px 2px #000; pointer-events: none;",
@@ -748,14 +712,10 @@ pub fn VideoPlayer(
                                 "data-audio-sidecar": "{data_audio_sidecar}",
                                 "data-audio-track": "{audio_track_n}",
                                 "data-scrub-frames": "{data_scrub_frames}",
-                                // Sidecar mode: picture is native, sound comes from the ffmpeg audio stream.
                                 muted: data_audio_sidecar == "1",
                                 "data-port": "{server_port}",
                                 playsinline: true,
                                 autoplay: false,
-                                // `auto` lets the media pipeline maintain its own small
-                                // decode buffer. It does not mean loading a multi-GB file
-                                // in full, and avoids a buffer underrun immediately after play.
                                 preload: "auto",
                                 controls: false,
                                 onplay: move |_| {
@@ -765,8 +725,6 @@ pub fn VideoPlayer(
                                     let _ = dioxus::document::eval(r#"
                                         var v = document.getElementById('hybridcut-video');
                                         if (v && (v._shouldAutoPlay || v._pausedForScrub || !v.paused)) {
-                                            // Transient pause (stream reload, playhead drag), or playback
-                                            // already resumed by the time this runs: not a real stop.
                                         } else if (window.__sendTimelinePlayback) {
                                             window.__sendTimelinePlayback(false);
                                         }
@@ -776,7 +734,6 @@ pub fn VideoPlayer(
                                     let _ = dioxus::document::eval(r#"
                                         var v = document.getElementById('hybridcut-video');
                                         if (v && (v._shouldAutoPlay || v._timelineBound)) {
-                                            // Handled synchronously by timeline.js (including live-stream auto-continuation)
                                         } else {
                                             if (window.__hybridcutTimeline) {
                                                 window.__hybridcutTimeline.activePlaySegment = null;
@@ -841,7 +798,6 @@ pub fn VideoPlayer(
             }
 
             div { class: "w-full h-14 px-4 bg-zinc-900 border-t border-zinc-800 flex items-center justify-between gap-4 shrink-0 z-20",
-                // Left: editable playhead time/frame (flex-1 keeps the transport controls centered)
                 div { class: "flex-1 min-w-0 flex items-center gap-2",
                     if let Some(left) = transport_left {
                         {left}
@@ -1115,7 +1071,6 @@ pub fn VideoPlayer(
                                     let next = !skip_gaps_on;
                                     skip_gaps_sel.set((file_for_skip.clone(), next));
                                 },
-                                // Play cuts only: play button held between the in and out markers
                                 svg {
                                     class: "w-5 h-5 shrink-0 pointer-events-none",
                                     view_box: "24 24 208 208",
@@ -1182,7 +1137,6 @@ pub fn VideoPlayer(
                                             let cur = *show_tracks_popover.read();
                                             show_tracks_popover.set(!cur);
                                         },
-                                        // Track editor: stacked tracks (video, audio, subtitles) made of clips
                                         svg {
                                             class: "w-5 h-5 shrink-0 pointer-events-none",
                                             view_box: "24 24 208 208",
@@ -1441,7 +1395,6 @@ pub fn VideoPlayer(
                         svg {
                             class: "w-5 h-5",
                             view_box: "24 24 208 208",
-                            // Capture a frame: viewfinder corners + shutter dot
                             g { fill: "none", stroke: "currentColor", stroke_width: "16", stroke_linecap: "round", stroke_linejoin: "round",
                                 path { d: "M48 92V68Q48 48 68 48H92" }
                                 path { d: "M164 48H188Q208 48 208 68V92" }

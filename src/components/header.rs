@@ -71,7 +71,6 @@ pub mod win_titlebar_dismiss {
                 if tx.receiver_count() > 0 {
                     let _ = bus().send(());
                     let _ = tx.send(());
-                    // Handle close in Rust without letting Dioxus hide the window first (prevents flash).
                     return 0;
                 }
             }
@@ -99,16 +98,12 @@ pub mod win_titlebar_dismiss {
         }
     }
 
-    /// Installs the window subclass (idempotent) and returns a receiver notified whenever
-    /// the user clicks the native Windows titlebar/border or starts moving/resizing the window.
     pub fn subscribe(hwnd: isize) -> broadcast::Receiver<()> {
         let rx = bus().subscribe();
         install(hwnd);
         rx
     }
 
-    /// Installs the window subclass (idempotent) and intercepts WM_CLOSE so the app can
-    /// show an unsaved-changes prompt without the window hiding and flashing back.
     pub fn subscribe_close(hwnd: isize) -> broadcast::Receiver<()> {
         let rx = close_bus().subscribe();
         install(hwnd);
@@ -206,14 +201,11 @@ pub fn Header(
     on_set_zoom: EventHandler<f64>,
     on_set_theme: EventHandler<String>,
     on_toggle_theme: EventHandler<()>,
-    /// Quick Export button, shown left of the icon buttons.
     quick_export: Element,
 ) -> Element {
     let mut active_menu = use_signal(|| OpenMenu::None);
     let mut show_recent_submenu = use_signal(|| false);
 
-    // Close open menus when clicking the native Windows titlebar / border, dragging/resizing,
-    // or switching focus away from the window.
     dioxus::desktop::use_wry_event_handler(move |event, _| {
         if let dioxus::desktop::tao::event::Event::WindowEvent { event, .. } = event {
             let should_dismiss = matches!(
@@ -250,7 +242,6 @@ pub fn Header(
     }
 
     let has_file = metadata.is_some();
-    // Export now lives in the bottom Export button (and Ctrl+E).
     let _ = &on_open_export;
 
     let mut toggle_menu = move |m: OpenMenu| {
@@ -286,7 +277,6 @@ pub fn Header(
         header {
             class: "h-14 bg-[#15161a] border-b border-zinc-800 px-4 flex items-center justify-between shrink-0 select-none text-base z-40 relative",
 
-            // Transparent backdrop covering the whole screen to close open menus on click outside
             if *active_menu.read() != OpenMenu::None {
                 div {
                     class: "fixed inset-0 z-40 bg-transparent",
@@ -878,7 +868,6 @@ pub fn Header(
 
                     if *active_menu.read() == OpenMenu::Tools {
                         div { class: "absolute top-full left-0 mt-1 min-w-[280px] bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl py-0 overflow-hidden text-[13px] text-zinc-200 z-50 whitespace-nowrap",
-                            // Batch Process Files (no video needs to be open)
                             button {
                                 r#type: "button",
                                 class: "w-full flex items-center justify-between px-3.5 pt-2.5 pb-2 rounded-t-xl hover:bg-teal-500/15 hover:text-teal-200 text-left transition cursor-pointer",
@@ -1106,12 +1095,9 @@ pub fn Header(
                 }
             }
 
-            // Right: queue, command history, theme, settings (icon buttons).
-            // Export lives in the bottom Export button.
             div { class: "flex items-center gap-1",
                 {quick_export}
 
-                // Batch Queue (dot = jobs waiting)
                 button {
                     r#type: "button",
                     class: "relative w-9 h-9 flex items-center justify-center hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 rounded-md transition cursor-pointer",
@@ -1120,7 +1106,6 @@ pub fn Header(
                     svg {
                         class: "w-5 h-5",
                         view_box: "24 24 208 208",
-                        // Queue: lines waiting in order, play triangle = running
                         g { fill: "none", stroke: "currentColor", stroke_width: "16", stroke_linecap: "round", stroke_linejoin: "round",
                             path { d: "M48 68H208M48 128H208M48 188H112" }
                         }

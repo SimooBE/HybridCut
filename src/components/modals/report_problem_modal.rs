@@ -1,7 +1,5 @@
 use dioxus::prelude::*;
 
-/// Help > Report a Problem: the problem report (version, system, FFmpeg, recent failures, log end),
-/// ready to copy into a GitHub issue.
 #[component]
 pub fn ReportProblemModal(on_close: EventHandler<()>) -> Element {
     let mut report = use_signal(|| None::<String>);
