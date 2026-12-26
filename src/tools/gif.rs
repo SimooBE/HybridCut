@@ -73,7 +73,7 @@ fn size_text(bytes: u64) -> String {
 }
 
 /// Deletes in the background: Windows keeps a file locked until the stopped process is gone.
-fn delete_soon(files: Vec<PathBuf>) {
+pub fn delete_soon(files: Vec<PathBuf>) {
     if files.is_empty() {
         return;
     }

@@ -128,7 +128,7 @@ Adds a sound file to your video. It can replace the original sound, or be a seco
 
 ### Extract Audio
 
-Saves the sound as its own file, from the entire video, the active clip or a part you choose. **Original Codec** keeps the sound exactly as it is. **MP3** plays everywhere.
+Saves the sound as its own file, from the entire video or the selected clip. **Original** keeps the sound exactly as it is. **MP3** plays everywhere.
 
 ## Files
 

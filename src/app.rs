@@ -4083,8 +4083,6 @@ pub fn App() -> Element {
 
     let total_cut_duration: f64 = segments.read().iter().map(|s| (s.end - s.start).max(0.0)).sum();
     let _total_cut_dur_str = format_compact_timecode(total_cut_duration);
-    let seg_range = active_seg.as_ref().map(|s| (s.start, s.end));
-    let seg_loop_end = active_seg.as_ref().and_then(|s| s.loop_end);
 
     let can_undo = !history_past.read().is_empty();
     let can_redo = !history_future.read().is_empty();
@@ -5357,12 +5355,9 @@ pub fn App() -> Element {
 
             if *active_modal.read() == ModalType::AudioExtract {
                 if let Some(meta) = metadata.read().as_ref() {
-                    crate::tools::audio::AudioExtractModal {
-                        video_path: meta.file_path.clone(),
-                        metadata: Some(meta.clone()),
-                        current_time: *current_time.read(),
-                        active_segment_range: seg_range,
-                        active_segment_loop_end: seg_loop_end,
+                    crate::tools::extract_audio::AudioExtractModal {
+                        video: meta.clone(),
+                        active_segment: active_seg.clone(),
                         on_close: move |_| active_modal.set(ModalType::None),
                     }
                 }
