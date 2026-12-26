@@ -1470,6 +1470,13 @@ fn process_next_queued_job(
                 // Job was cancelled or stopped by user while active
                 crate::media::taskbar::handle_queue_update(&q_now);
             } else {
+                // Failed jobs too: they belong to the same batch in the progress of the queue.
+                target.completed_at = Some(
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_secs(),
+                    );
                 match res {
                     Ok(Ok(files)) => {
                         target.status = "completed".to_string();
@@ -1477,12 +1484,6 @@ fn process_next_queued_job(
                         if let Some(f) = files.first() {
                             target.output_file = f.clone();
                         }
-                        target.completed_at = Some(
-                            std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .unwrap_or_default()
-                                .as_secs(),
-                        );
                         recent_cut_job.set(Some(target.clone()));
                         set_toast("Export completed".to_string(), false, toast);
                     }
@@ -4011,28 +4012,6 @@ pub fn App() -> Element {
         }
     };
 
-    let on_retry_all = move |_| {
-        let mut q = export_queue.read().clone();
-        for j in q.iter_mut() {
-            if j.status != "running" {
-                j.status = "queued".to_string();
-                j.progress = 0.0;
-                j.error = None;
-            }
-        }
-        export_queue.set(q);
-        if !*is_queue_paused.read() {
-            process_next_queued_job(
-                export_queue,
-                is_exporting,
-                is_queue_paused,
-                when_done_action,
-                recent_cut_job,
-                toast,
-            );
-        }
-    };
-
     let on_start_export = move |_| {
         if let Some(ref meta) = *metadata.read() {
             let all_segs = segments.read().clone();
@@ -5296,7 +5275,6 @@ pub fn App() -> Element {
                     on_clear_selected: on_clear_selected,
                     on_reset_selected: on_reset_selected,
                     on_retry_failed: on_retry_failed,
-                    on_retry_all: on_retry_all,
                     on_close: move |_| active_modal.set(ModalType::None),
                 }
             }

@@ -4,11 +4,37 @@
 .w-4\.5{width:1.125rem}
 .h-4\.5{height:1.125rem}
 
-/* ── Checkbox: force light-mode rendering so unchecked boxes show white border ── */
-input[type="checkbox"] {
-  color-scheme: light;
-  accent-color: var(--accent-500);
+/* Checkbox: an outline when off, the accent color with a tick when on. */
+:where(input[type="checkbox"]:not(.sr-only)) {
+  width: 14px;
+  height: 14px;
+}
+input[type="checkbox"]:not(.sr-only) {
+  -webkit-appearance: none;
+  appearance: none;
+  flex-shrink: 0;
+  margin: 0;
+  border: 1px solid #71717a;
+  border-radius: 4px;
+  background: transparent center / 10px 10px no-repeat;
   cursor: pointer;
+}
+input[type="checkbox"]:not(.sr-only):hover {
+  border-color: #a1a1aa;
+}
+input[type="checkbox"]:not(.sr-only):checked {
+  background-color: rgb(var(--accent-500-rgb));
+  border-color: rgb(var(--accent-500-rgb));
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='20 6 9 17 4 12'/%3E%3C/svg%3E");
+}
+input[type="checkbox"]:not(.sr-only):disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+html.light input[type="checkbox"]:not(.sr-only):checked {
+  background-color: rgb(var(--accent-500-rgb)) !important;
+  border-color: rgb(var(--accent-500-rgb)) !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='20 6 9 17 4 12'/%3E%3C/svg%3E");
 }
 
 /* ── Select dropdown: modern base-select with blue hover & selection ── */

@@ -5,10 +5,10 @@ use std::collections::HashSet;
 
 pub const WHEN_DONE_OPTIONS: [(&str, &str); 7] = [
     ("doNothing", "Do nothing"),
-    ("shutdown", "Shutdown"),
+    ("shutdown", "Shut down"),
     ("sleep", "Sleep"),
     ("hibernate", "Hibernate"),
-    ("lock", "Lock System"),
+    ("lock", "Lock"),
     ("logoff", "Log off"),
     ("quit", "Quit HybridCut"),
 ];
@@ -159,7 +159,6 @@ pub fn BatchQueueModal(
     on_clear_selected: EventHandler<Vec<String>>,
     on_reset_selected: EventHandler<Vec<String>>,
     on_retry_failed: EventHandler<()>,
-    on_retry_all: EventHandler<()>,
     on_close: EventHandler<()>,
 ) -> Element {
     let copied_job_id = use_signal(|| None::<String>);
@@ -206,12 +205,10 @@ pub fn BatchQueueModal(
 
     let overall: f64 = if batch_len > 0 {
         let sum: f64 = batch_jobs.iter().map(|job| {
-            if job.status == "completed" {
-                100.0
-            } else if job.status == "running" {
-                job.progress.clamp(0.0, 100.0)
-            } else {
-                0.0
+            match job.status.as_str() {
+                "queued" => 0.0,
+                "running" => job.progress.clamp(0.0, 100.0),
+                _ => 100.0, // done, failed or cancelled: nothing left to do
             }
         }).sum();
         sum / (batch_len as f64)
@@ -221,7 +218,8 @@ pub fn BatchQueueModal(
 
     let cur_paused = *is_paused.read();
     let cur_when_done = when_done_action.read().clone();
-    let sel_ids = selected_job_ids.read().clone();
+    // A ticked job can be gone by now.
+    let sel_ids: HashSet<String> = selected_job_ids.read().iter().filter(|id| job_list.iter().any(|j| &j.id == *id)).cloned().collect();
     let is_all_selected = total_len > 0 && sel_ids.len() == total_len;
 
     let when_done_label = WHEN_DONE_OPTIONS
@@ -251,13 +249,20 @@ pub fn BatchQueueModal(
             display_job_name(&aj.name)
         }
     } else if running.is_empty() && queued.is_empty() {
-        "Finished".to_string()
+        match batch_jobs.iter().filter(|j| j.status == "failed").count() {
+            0 => "Finished".to_string(),
+            n => format!("Finished, {} failed", n),
+        }
     } else if cur_paused {
         "Paused".to_string()
     } else {
         "Waiting to start".to_string()
     };
-    let done_of_total = format!("{} of {} done", batch_completed, batch_len);
+    let done_of_total = if running.is_empty() && queued.is_empty() {
+        format!("{} of {} done", batch_completed, batch_len)
+    } else {
+        format!("{} of {} done · {}%", batch_completed, batch_len, overall.clamp(0.0, 100.0).round() as u32)
+    };
 
     let summary = {
         let mut parts = vec![format!("{} job{}", total_len, if total_len == 1 { "" } else { "s" })];
@@ -292,11 +297,17 @@ pub fn BatchQueueModal(
     let start_btn_label = if cur_paused { "Resume" } else { "Start" };
 
     // Resuming is done with the Start/Resume button, so Pause is only for pausing.
-    let is_pause_disabled = cur_paused || (running.is_empty() && queued.is_empty());
-    let is_stop_disabled = running.is_empty() && queued.is_empty();
+    let is_pause_disabled = cur_paused || running.is_empty();
+    let is_stop_disabled = running.is_empty();
 
     let primary_btn = "px-4 py-1.5 bg-[#e2ff22] hover:bg-[#a7cb12] text-black rounded-md text-xs font-semibold transition cursor-pointer disabled:bg-zinc-800 disabled:text-zinc-500 disabled:cursor-not-allowed";
     let secondary_btn = "px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded-md text-xs font-medium transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed";
+    let retry_selected = move |_: MouseEvent| {
+        let mut selected_job_ids = selected_job_ids;
+        let ids: Vec<_> = selected_job_ids.read().iter().cloned().collect();
+        on_reset_selected.call(ids);
+        selected_job_ids.set(HashSet::new());
+    };
     let menu_item = "w-full text-left px-3 py-1.5 text-zinc-300 hover:bg-zinc-800 hover:text-white disabled:opacity-40 disabled:hover:bg-transparent flex items-center justify-between cursor-pointer";
     let menu_count = "text-[11px] text-zinc-500 tabular-nums";
 
@@ -314,7 +325,7 @@ pub fn BatchQueueModal(
             },
 
             div {
-                class: "bg-[#18191d] border border-zinc-800 rounded-lg max-w-5xl w-full shadow-2xl overflow-hidden flex flex-col max-h-[92vh] relative",
+                class: "bg-[#18191d] border border-zinc-700/80 rounded-xl max-w-5xl w-full shadow-2xl overflow-hidden flex flex-col max-h-[92vh] relative",
                 style: "height: 680px;",
                 onclick: move |e| {
                     e.stop_propagation();
@@ -326,7 +337,7 @@ pub fn BatchQueueModal(
                     context_menu.set(None);
                 },
 
-                header { class: "px-6 py-4 border-b border-zinc-800 flex justify-between items-center gap-4 shrink-0",
+                header { class: "px-6 py-3.5 border-b border-zinc-800 bg-[#15161a] flex justify-between items-center gap-4 shrink-0",
                     h2 { class: "text-sm font-semibold text-zinc-100", "Batch Queue" }
 
                     div { class: "flex gap-2 items-center shrink-0 flex-wrap justify-end",
@@ -442,38 +453,6 @@ pub fn BatchQueueModal(
                                         if !failed.is_empty() { span { class: "{menu_count}", "{failed.len()}" } }
                                     }
 
-                                    button {
-                                        r#type: "button",
-                                        disabled: sel_ids.is_empty(),
-                                        onclick: move |e: MouseEvent| {
-                                            e.stop_propagation();
-                                            let s_vec: Vec<_> = selected_job_ids.read().iter().cloned().collect();
-                                            if !s_vec.is_empty() {
-                                                on_reset_selected.call(s_vec);
-                                                let mut selected_job_ids = selected_job_ids;
-                                                selected_job_ids.set(HashSet::new());
-                                            }
-                                            let mut is_queue_options_open = is_queue_options_open;
-                                            is_queue_options_open.set(false);
-                                        },
-                                        class: "{menu_item}",
-                                        span { "Reset selected" }
-                                        if !sel_ids.is_empty() { span { class: "{menu_count}", "{sel_ids.len()}" } }
-                                    }
-
-                                    button {
-                                        r#type: "button",
-                                        disabled: job_list.is_empty(),
-                                        onclick: move |e: MouseEvent| {
-                                            e.stop_propagation();
-                                            on_retry_all.call(());
-                                            let mut is_queue_options_open = is_queue_options_open;
-                                            is_queue_options_open.set(false);
-                                        },
-                                        class: "{menu_item}",
-                                        "Retry all"
-                                    }
-
                                     div { class: "my-1 border-t border-zinc-800" }
 
                                     button {
@@ -501,20 +480,6 @@ pub fn BatchQueueModal(
                                         },
                                         class: "w-full text-left px-3 py-1.5 text-rose-300 hover:bg-zinc-800 disabled:opacity-40 disabled:hover:bg-transparent cursor-pointer",
                                         "Clear all"
-                                    }
-
-                                    button {
-                                        r#type: "button",
-                                        disabled: sel_ids.is_empty(),
-                                        onclick: move |e: MouseEvent| {
-                                            e.stop_propagation();
-                                            let mut is_queue_options_open = is_queue_options_open;
-                                            is_queue_options_open.set(false);
-                                            confirm_action.set(Some(QueueConfirmType::ClearSelected));
-                                        },
-                                        class: "{menu_item}",
-                                        span { "Clear selected" }
-                                        if !sel_ids.is_empty() { span { class: "{menu_count}", "{sel_ids.len()}" } }
                                     }
 
                                     div { class: "my-1 border-t border-zinc-800" }
@@ -560,7 +525,7 @@ pub fn BatchQueueModal(
                     div { class: "px-6 py-3 border-b border-zinc-800 space-y-2 shrink-0",
                         div { class: "flex items-center justify-between gap-3 text-xs",
                             span { class: "text-zinc-200 truncate", "{progress_label}" }
-                            span { class: "text-zinc-400 tabular-nums shrink-0", "{done_of_total} · {(overall.clamp(0.0, 100.0)).round() as u32}%" }
+                            span { class: "text-zinc-400 tabular-nums shrink-0", "{done_of_total}" }
                         }
                         div { class: "w-full h-3 bg-zinc-800 rounded-full overflow-hidden",
                             div {
@@ -600,7 +565,7 @@ pub fn BatchQueueModal(
                                         r#type: "checkbox",
                                         checked: is_all_selected,
                                         onchange: handle_toggle_select_all,
-                                        class: "w-3.5 h-3.5 cursor-pointer accent-teal-500",
+                                        class: "w-3.5 h-3.5",
                                         title: if is_all_selected { "Deselect all" } else { "Select all" },
                                     }
                                 }
@@ -661,33 +626,6 @@ pub fn BatchQueueModal(
                                 class: "{menu_item}",
                                 "Retry failed"
                             }
-                            button {
-                                r#type: "button",
-                                disabled: sel_ids.is_empty(),
-                                onclick: move |_| {
-                                    let s_vec: Vec<_> = selected_job_ids.read().iter().cloned().collect();
-                                    if !s_vec.is_empty() {
-                                        on_reset_selected.call(s_vec);
-                                        let mut selected_job_ids = selected_job_ids;
-                                        selected_job_ids.set(HashSet::new());
-                                    }
-                                    let mut context_menu = context_menu;
-                                    context_menu.set(None);
-                                },
-                                class: "{menu_item}",
-                                "Reset selected"
-                            }
-                            button {
-                                r#type: "button",
-                                disabled: job_list.is_empty(),
-                                onclick: move |_| {
-                                    on_retry_all.call(());
-                                    let mut context_menu = context_menu;
-                                    context_menu.set(None);
-                                },
-                                class: "{menu_item}",
-                                "Retry all"
-                            }
                             div { class: "my-1 border-t border-zinc-800" }
                             button {
                                 r#type: "button",
@@ -710,17 +648,6 @@ pub fn BatchQueueModal(
                                 },
                                 class: "w-full text-left px-3 py-1.5 text-rose-300 hover:bg-zinc-800 disabled:opacity-40 disabled:hover:bg-transparent cursor-pointer",
                                 "Clear all"
-                            }
-                            button {
-                                r#type: "button",
-                                disabled: sel_ids.is_empty(),
-                                onclick: move |_| {
-                                    let mut context_menu = context_menu;
-                                    context_menu.set(None);
-                                    confirm_action.set(Some(QueueConfirmType::ClearSelected));
-                                },
-                                class: "{menu_item}",
-                                "Clear selected"
                             }
                             div { class: "my-1 border-t border-zinc-800" }
                             button {
@@ -748,10 +675,24 @@ pub fn BatchQueueModal(
                     }
                 }
 
-                footer { class: "px-6 py-3 border-t border-zinc-800 bg-[#141519] flex justify-between items-center text-[11px] text-zinc-500 shrink-0",
-                    span { class: "tabular-nums", "{summary}" }
-                    if cur_when_done != "doNothing" {
-                        span { "When done: {when_done_label}" }
+                footer { class: "px-6 border-t border-zinc-800 bg-[#15161a] flex justify-between items-center gap-3 text-[11px] text-zinc-500 shrink-0",
+                    style: "height: 48px;",
+                    if sel_ids.is_empty() {
+                        span { class: "tabular-nums", "{summary}" }
+                        if cur_when_done != "doNothing" {
+                            span { "When done: {when_done_label}" }
+                        }
+                    } else {
+                        span { class: "tabular-nums text-zinc-300", "{sel_ids.len()} selected" }
+                        div { class: "flex gap-2",
+                            button { r#type: "button", onclick: retry_selected, class: "{secondary_btn}", "Retry selected" }
+                            button {
+                                r#type: "button",
+                                onclick: move |_| confirm_action.set(Some(QueueConfirmType::ClearSelected)),
+                                class: "{secondary_btn}",
+                                "Remove selected"
+                            }
+                        }
                     }
                 }
             }
@@ -914,6 +855,10 @@ fn QueueRow(
     let is_job_paused = is_running && is_queue_paused;
     let is_done = job.status == "completed";
     let is_failed = job.status == "failed";
+    let error_text = job
+        .error
+        .as_deref()
+        .map(|e| crate::components::export_panel::readable_export_error(e, &job.output_file));
     let is_cancelled = job.status == "cancelled";
     let is_terminal = is_done || is_failed || is_cancelled || job.status == "queued";
     let progress = if is_done { 100.0 } else { job.progress.clamp(0.0, 100.0) };
@@ -963,7 +908,7 @@ fn QueueRow(
                     r#type: "checkbox",
                     checked: is_selected,
                     onchange: move |_| on_toggle_select.call(()),
-                    class: "w-3.5 h-3.5 cursor-pointer accent-teal-500",
+                    class: "w-3.5 h-3.5",
                 }
             }
 
@@ -974,10 +919,10 @@ fn QueueRow(
                 p { class: "text-[11px] text-zinc-500 truncate mt-0.5", title: "{job.output_file}",
                     "{details} → {job.output_file}"
                 }
-                if let Some(ref err) = job.error {
+                if let Some(err) = error_text {
                     div { class: "mt-1.5",
                         div { class: "flex items-center justify-between gap-2",
-                            span { class: "text-[11px] text-rose-400 truncate", title: "{err}", "{err}" }
+                            span { class: "min-w-0 text-[11px] leading-relaxed text-rose-400 break-words", "{err}" }
                             div { class: "flex items-center shrink-0",
                                 button {
                                     r#type: "button",

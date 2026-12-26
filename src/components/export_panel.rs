@@ -721,7 +721,10 @@ pub fn ExportModal(
         .as_ref()
         .and_then(|j| j.error.as_deref())
         .unwrap_or("Unknown FFmpeg error.");
-    let recent_job_error_short = short_export_error(recent_job_error_msg);
+    let recent_job_error_short = readable_export_error(
+        recent_job_error_msg,
+        recent_job.as_ref().map(|j| j.output_file.as_str()).unwrap_or(""),
+    );
 
     // One colour per cutting mode: Lossless = accent, Smart = violet, Full re-encode = blue.
     let mode_color = |m: &str| -> &'static str {
@@ -2607,6 +2610,12 @@ mod tests {
             "part_03"
         );
     }
+}
+
+/// What went wrong, for the user: the clear message if there is one, else the best line of the log.
+pub fn readable_export_error(log: &str, output_file: &str) -> String {
+    let container = std::path::Path::new(output_file).extension().and_then(|e| e.to_str()).unwrap_or("");
+    crate::tools::video::explain_export_error(log, container).unwrap_or_else(|| short_export_error(log))
 }
 
 /// One readable line from an FFmpeg error log: the first line that says what went wrong.

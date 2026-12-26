@@ -47,6 +47,7 @@ Every export goes through the queue, and it opens by itself when you start one. 
 - **Pause** stops for now, and **Resume** continues.
 - **When done** can sleep, shut down or lock your PC, or close HybridCut, after the last export. Handy at night.
 - **Options** lets you retry or clear jobs, and save the queue to a file.
+- **Tick several jobs** to retry or remove them together.
 
 > [!IMPORTANT]
 > The queue is not kept when you close HybridCut. If you want to finish it another day, use **Options > Export queue**, and **Import queue** when you come back.

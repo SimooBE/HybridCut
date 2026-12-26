@@ -1624,6 +1624,20 @@ fn explain_remux_error(output: &str, fmt: &str, works: &[&str]) -> RemuxError {
     }
 }
 
+/// The clear message for a failed export, when HybridCut knows the reason.
+pub fn explain_export_error(output: &str, container: &str) -> Option<String> {
+    let (codec, video) = codec_that_does_not_fit(output)?;
+    let what = if video { "video" } else { "sound" };
+    let instead = if container.eq_ignore_ascii_case("mkv") { "another format" } else { "MKV" };
+    Some(format!(
+        "{} {} can't go into {} without re-encoding. Choose {} as the format, or export with Full re-encode.",
+        codec_label(&codec),
+        what,
+        container.to_uppercase(),
+        instead
+    ))
+}
+
 /// Remux & Merge, without re-encoding. One file: re-saved into the chosen container
 /// ("name_remux.ext"). Several files: joined ("name_merged.ext"); they must match (codec, size,
 /// frame rate, tracks). Each file is first re-saved into the same container with the same time units (files can count
@@ -4747,5 +4761,19 @@ mod remux_tests {
         let output = "[mpegts @ 0x1] Stream 0, codec prores, is muxed as a private data stream and may not be recognized upon reading.";
         assert!(is_unusable_ts(output));
         assert_eq!(codec_that_does_not_fit(output), Some(("prores".to_string(), true)));
+    }
+}
+
+#[cfg(test)]
+mod export_error_tests {
+    use super::explain_export_error;
+
+    #[test]
+    fn known_reasons_get_a_clear_message() {
+        let log = "[mp4 @ 0x1] Could not find tag for codec prores in stream #0, codec not currently supported in container";
+        let text = explain_export_error(log, "mp4").unwrap();
+        assert!(text.starts_with("ProRes video can't go into MP4"), "{}", text);
+        assert!(text.contains("Choose MKV"), "{}", text);
+        assert_eq!(explain_export_error("No space left on device", "mp4"), None);
     }
 }

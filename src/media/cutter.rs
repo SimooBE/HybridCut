@@ -1925,7 +1925,32 @@ where
     )
 }
 
+/// Runs one command. When it fails or is cancelled, the unfinished file it made is deleted.
 fn run_ffmpeg_command<F>(
+    ffmpeg_bin: &std::path::Path,
+    title: &str,
+    args: &[String],
+    target_path: Option<&str>,
+    cur_offset: f64,
+    seg_duration: f64,
+    total_cut_duration: f64,
+    progress_cb: &F,
+) -> Result<(), String>
+where
+    F: Fn(f64) + Send + Sync,
+{
+    // Only a file this command makes itself: never one that was already there.
+    let unfinished = target_path.filter(|p| !std::path::Path::new(p).exists());
+    let result = run_ffmpeg_command_inner(
+        ffmpeg_bin, title, args, target_path, cur_offset, seg_duration, total_cut_duration, progress_cb,
+    );
+    if let (Err(_), Some(path)) = (&result, unfinished) {
+        let _ = std::fs::remove_file(path);
+    }
+    result
+}
+
+fn run_ffmpeg_command_inner<F>(
     ffmpeg_bin: &std::path::Path,
     title: &str,
     args: &[String],
@@ -2022,6 +2047,9 @@ where
                 if let Ok(mut guard) = ACTIVE_CUT_PID.lock() {
                     *guard = None;
                 }
+                // Really ended, so its file is no longer in use.
+                let _ = child.kill();
+                let _ = child.wait();
                 crate::media::command_log::fail_command(&tracked_id, "Job was cancelled", None);
                 return Err("Job was cancelled".to_string());
             }
@@ -3223,6 +3251,7 @@ where
 
         let _ = std::fs::remove_file(meta_file);
         if !res.status.success() {
+            let _ = std::fs::remove_file(&out_str);
             let err_msg = clean_ffmpeg_error(&String::from_utf8_lossy(&res.stderr));
             crate::media::command_log::fail_command(&tracked_id, &err_msg, None);
             return Err(err_msg);
@@ -4494,6 +4523,7 @@ where
         }
 
         if !res.status.success() {
+            let _ = std::fs::remove_file(&final_str);
             let err_msg = clean_ffmpeg_error(&String::from_utf8_lossy(&res.stderr));
             crate::media::command_log::fail_command(&tracked_id, &err_msg, None);
             return Err(err_msg);
