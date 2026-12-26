@@ -1594,6 +1594,26 @@ pub fn get_smart_encoder_and_crf(
     (encoder, crf.to_string())
 }
 
+pub fn quality_args(encoder: &str, crf: u32) -> Vec<String> {
+    let enc = encoder.to_lowercase();
+    let list = |args: &[&str]| args.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+    let number = crf.to_string();
+    if enc.contains("nvenc") {
+        list(&["-cq", &number])
+    } else if enc.contains("qsv") {
+        list(&["-global_quality", &crf.max(1).to_string()])
+    } else if enc == "av1_amf" {
+        let number = (crf * 9 / 2).min(255).to_string();
+        list(&["-rc", "cqp", "-qp_i", &number, "-qp_p", &number])
+    } else if enc == "h264_amf" {
+        list(&["-rc", "cqp", "-qp_i", &number, "-qp_p", &number, "-qp_b", &number])
+    } else if enc.contains("amf") {
+        list(&["-rc", "cqp", "-qp_i", &number, "-qp_p", &number])
+    } else {
+        list(&["-crf", &number])
+    }
+}
+
 pub fn encoder_preset_args(encoder: &str, preset: &str) -> Vec<String> {
     let enc = encoder.to_lowercase();
     let p = preset.trim().to_lowercase();
@@ -2599,11 +2619,7 @@ where
         }
         args.extend(["-c:v".into(), settings.video_encoder.clone()]);
         args.extend(encoder_preset_args(&settings.video_encoder, &settings.preset));
-        if settings.video_encoder.to_lowercase().contains("nvenc") {
-            args.extend(["-cq".into(), settings.crf.to_string()]);
-        } else {
-            args.extend(["-crf".into(), settings.crf.to_string()]);
-        }
+        args.extend(quality_args(&settings.video_encoder, settings.crf));
         if out_audio {
             args.extend(["-c:a".into(), "aac".into(), "-b:a".into(), "192k".into()]);
         }
@@ -3434,12 +3450,8 @@ where
                 args.push(format!("{}k", maxrate_kbps));
                 args.push("-bufsize".to_string());
                 args.push(format!("{}k", bufsize_kbps));
-            } else if effective_encoder.to_lowercase().contains("nvenc") {
-                args.push("-cq".to_string());
-                args.push(settings.crf.to_string());
             } else {
-                args.push("-crf".to_string());
-                args.push(settings.crf.to_string());
+                args.extend(quality_args(&effective_encoder, settings.crf));
             }
 
             let mut vf_filters: Vec<String> = Vec::new();
@@ -3559,12 +3571,10 @@ where
         }
 
         let (smart_encoder, smart_crf) = get_smart_encoder_and_crf(&settings, metadata);
-        let crf_flag = if smart_encoder.contains("nvenc") {
-            "-cq"
-        } else if is_qscale_encoder(&smart_encoder) {
-            "-q:v"
+        let smart_quality = if is_qscale_encoder(&smart_encoder) {
+            vec!["-q:v".to_string(), smart_crf]
         } else {
-            "-crf"
+            quality_args(&smart_encoder, smart_crf.parse().unwrap_or(18))
         };
         let plan = plan_smart_export(source_file, start, end, metadata);
 
@@ -3587,8 +3597,7 @@ where
         let append_smart_encoder_args = |args: &mut Vec<String>| {
             args.push("-c:v".to_string());
             args.push(smart_encoder.clone());
-            args.push(crf_flag.to_string());
-            args.push(smart_crf.clone());
+            args.extend(smart_quality.iter().cloned());
             args.extend(encoder_preset_args(&smart_encoder, "fast"));
 
             let pix_fmt = match plan.stream_info.pix_fmt.as_str() {
@@ -4875,6 +4884,19 @@ Could not write header for output file #0: Invalid argument"#;
         assert!(!cleaned.contains("libavcodec"));
         assert!(cleaned.contains("Could not find tag for codec pcm_s16le in stream #1"));
         assert!(cleaned.contains("Could not write header for output file #0: Invalid argument"));
+    }
+
+    #[test]
+    fn every_encoder_gets_the_quality_it_understands() {
+        let args = |encoder: &str, crf: u32| quality_args(encoder, crf).join(" ");
+        assert_eq!(args("libx264", 21), "-crf 21");
+        assert_eq!(args("libsvtav1", 21), "-crf 21");
+        assert_eq!(args("hevc_nvenc", 21), "-cq 21");
+        assert_eq!(args("h264_qsv", 21), "-global_quality 21");
+        assert_eq!(args("hevc_qsv", 0), "-global_quality 1");
+        assert_eq!(args("h264_amf", 21), "-rc cqp -qp_i 21 -qp_p 21 -qp_b 21");
+        assert_eq!(args("hevc_amf", 21), "-rc cqp -qp_i 21 -qp_p 21");
+        assert_eq!(args("av1_amf", 20), "-rc cqp -qp_i 90 -qp_p 90");
     }
 
     #[test]

@@ -99,7 +99,11 @@ fn quality_args(encoder: &str, width: u32, height: u32, most_kbps: u32) -> Vec<S
     } else if encoder.ends_with("_qsv") {
         text(&["-global_quality", &whole])
     } else if encoder.ends_with("_amf") {
-        text(&["-rc", "cqp", "-qp_i", &whole, "-qp_p", &whole])
+        let mut args = text(&["-rc", "cqp", "-qp_i", &whole, "-qp_p", &whole]);
+        if encoder == "h264_amf" {
+            args.extend(text(&["-qp_b", &whole]));
+        }
+        args
     } else {
         let mut args = text(&["-crf", &whole]);
         args.extend(limit);
@@ -741,7 +745,7 @@ mod tests {
         assert!(args("hevc_nvenc").contains("-cq 26.1 -b:v 0 -spatial-aq 1 -maxrate 6582k"), "{}", args("hevc_nvenc"));
         assert!(args("hevc_nvenc").contains("-pix_fmt p010le -fps_mode vfr -tag:v hvc1"));
         assert!(args("h264_qsv").contains("-global_quality 26"));
-        assert!(args("h264_amf").contains("-rc cqp -qp_i 27 -qp_p 27"));
+        assert!(args("h264_amf").contains("-rc cqp -qp_i 27 -qp_p 27 -qp_b 27"));
         assert!(args("libsvtav1").contains("-crf 36 -maxrate"));
         for card in ["h264_nvenc", "h264_qsv", "h264_amf"] {
             assert!(args(card).contains("-pix_fmt nv12 "));
