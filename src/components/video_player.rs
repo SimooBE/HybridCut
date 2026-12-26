@@ -463,14 +463,15 @@ pub fn VideoPlayer(
     ));
 
     // Synchronize crop state to client-side overlay controller
-    use_effect(use_reactive((&crop_mode, &custom_crop, &crop_position, &black_border_crop, &is_detecting_black_borders, &is_no_borders, &metadata),
-        move |(cm, cc, cp, bbc, is_det, is_no, meta)| {
+    let orientation = (rotate_deg, flip.clone());
+    use_effect(use_reactive((&crop_mode, &custom_crop, &crop_position, &black_border_crop, &is_detecting_black_borders, &is_no_borders, &metadata, &orientation),
+        move |(cm, cc, cp, bbc, is_det, is_no, meta, (deg, flip))| {
             let js_custom = if let Some(c) = cc {
                 format!(r#"{{"x":{:.6},"y":{:.6},"width":{:.6},"height":{:.6}}}"#, c.x, c.y, c.width, c.height)
             } else {
                 r#"{"x":0.1,"y":0.1,"width":0.8,"height":0.8}"#.to_string()
             };
-            let js_bbc = if let Some(c) = *bbc.read() {
+            let js_bbc = if let Some(c) = bbc.read().as_ref().map(|c| c.oriented(deg, &flip)) {
                 format!(r#"{{"x":{:.6},"y":{:.6},"width":{:.6},"height":{:.6}}}"#, c.x, c.y, c.width, c.height)
             } else {
                 "null".to_string()
@@ -490,10 +491,12 @@ pub fn VideoPlayer(
                         isDetecting: {},
                         isNoBorders: {},
                         videoWidth: {},
-                        videoHeight: {}
+                        videoHeight: {},
+                        rotation: {},
+                        flip: {:?}
                     }});
                 }}"#,
-                cm, js_custom, cp, js_bbc, *is_det.read(), *is_no.read(), vw, vh
+                cm, js_custom, cp, js_bbc, *is_det.read(), *is_no.read(), vw, vh, deg, flip
             );
             let _ = dioxus::document::eval(&js);
         }
@@ -629,6 +632,7 @@ pub fn VideoPlayer(
         Some(other) => Some(other.to_string()),
     };
 
+    let flip_for_crop = flip.clone();
     let orientation_transform = {
         let mut parts = Vec::new();
         if flip == "horizontal" || flip == "hflip" {
@@ -1320,7 +1324,7 @@ pub fn VideoPlayer(
                                         let val = e.value();
                                         if val == "custom" && crop_mode == "black-borders" {
                                             if let Some(bb_crop) = *black_border_crop.read() {
-                                                on_change_custom_crop.call(bb_crop);
+                                                on_change_custom_crop.call(bb_crop.oriented(rotate_deg, &flip_for_crop));
                                             }
                                         }
                                         on_change_crop.call(val);

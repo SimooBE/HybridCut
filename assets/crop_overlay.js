@@ -5,6 +5,8 @@
         mode: 'original',
         customCrop: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 },
         cropPosition: 50,
+        rotation: 0,
+        flip: 'none',
         blackBorderCrop: null,
         isDetecting: false,
         isNoBorders: false,
@@ -110,7 +112,19 @@
             if (state.isNoBorders !== undefined) this.isNoBorders = state.isNoBorders;
             if (state.videoWidth !== undefined && state.videoWidth > 0) this.videoWidth = state.videoWidth;
             if (state.videoHeight !== undefined && state.videoHeight > 0) this.videoHeight = state.videoHeight;
+            if (state.rotation !== undefined) this.rotation = state.rotation;
+            if (state.flip !== undefined) this.flip = state.flip;
             this.updateLayout();
+        },
+
+        // Size of the picture as it is shown, after turning it.
+        shownSize() {
+            const video = document.getElementById('hybridcut-video');
+            const fc = document.getElementById('hybridcut-freeze-canvas');
+            const fcVisible = Boolean(fc && fc.style.display === 'block' && fc.width > 0 && fc.height > 0);
+            const w = (video && video.videoWidth > 0) ? video.videoWidth : (fcVisible ? fc.width : this.videoWidth);
+            const h = (video && video.videoHeight > 0) ? video.videoHeight : (fcVisible ? fc.height : this.videoHeight);
+            return (this.rotation % 180 !== 0) ? { w: h, h: w } : { w, h };
         },
 
         getTargetMagnifierPoint(corner, crop, cursor) {
@@ -154,28 +168,32 @@
 
             const fc = document.getElementById('hybridcut-freeze-canvas');
             const fcVisible = Boolean(fc && fc.style.display === 'block' && fc.width > 0 && fc.height > 0);
-            const mediaW = (video && video.videoWidth > 0) ? video.videoWidth : (fcVisible ? fc.width : this.videoWidth);
-            const mediaH = (video && video.videoHeight > 0) ? video.videoHeight : (fcVisible ? fc.height : this.videoHeight);
+            const source = fcVisible ? fc : (video && video.readyState >= 2 ? video : null);
             const zoom = 3;
-            const targetX = magPoint.x * mediaW;
-            const targetY = magPoint.y * mediaH;
-
-            const destW = mediaW * zoom;
-            const destH = mediaH * zoom;
-            const destX = Math.round(canvas.width / 2 - targetX * zoom);
-            const destY = Math.round(canvas.height / 2 - targetY * zoom);
+            const shown = this.shownSize();
+            const shownW = shown.w * zoom;
+            const shownH = shown.h * zoom;
 
             ctx.imageSmoothingEnabled = false;
             ctx.fillStyle = '#000000';
             ctx.fillRect(0, 0, canvas.width, canvas.height);
-            if (fcVisible) {
+            if (source) {
+                const sideways = this.rotation % 180 !== 0;
+                const drawW = sideways ? shownH : shownW;
+                const drawH = sideways ? shownW : shownH;
+                ctx.save();
+                // Center of the picture, so that the chosen point is in the middle of the magnifier.
+                ctx.translate(
+                    Math.round(canvas.width / 2 - magPoint.x * shownW) + shownW / 2,
+                    Math.round(canvas.height / 2 - magPoint.y * shownH) + shownH / 2
+                );
+                if (this.flip === 'horizontal' || this.flip === 'hflip') ctx.scale(-1, 1);
+                if (this.flip === 'vertical' || this.flip === 'vflip') ctx.scale(1, -1);
+                ctx.rotate(this.rotation * Math.PI / 180);
                 try {
-                    ctx.drawImage(fc, destX, destY, destW, destH);
+                    ctx.drawImage(source, -drawW / 2, -drawH / 2, drawW, drawH);
                 } catch (e) {}
-            } else if (video && video.readyState >= 2) {
-                try {
-                    ctx.drawImage(video, destX, destY, destW, destH);
-                } catch (e) {}
+                ctx.restore();
             }
             // Teal crosshair right through center
             ctx.strokeStyle = '#2dd4bf';
@@ -211,17 +229,13 @@
             this._overlayEl.style.cursor = (this.mode === 'custom') ? 'crosshair' : 'default';
 
             const container = document.getElementById('hybridcut-canvas-container');
-            const video = document.getElementById('hybridcut-video');
             if (!container) return;
 
             const cW = container.clientWidth;
             const cH = container.clientHeight;
             if (cW <= 0 || cH <= 0) return;
 
-            const fc = document.getElementById('hybridcut-freeze-canvas');
-            const fcVisible = Boolean(fc && fc.style.display === 'block' && fc.width > 0 && fc.height > 0);
-            const natW = (video && video.videoWidth > 0) ? video.videoWidth : (fcVisible ? fc.width : this.videoWidth);
-            const natH = (video && video.videoHeight > 0) ? video.videoHeight : (fcVisible ? fc.height : this.videoHeight);
+            const { w: natW, h: natH } = this.shownSize();
             const cAspect = cW / cH;
             const vAspect = (natW > 0 && natH > 0) ? natW / natH : 16 / 9;
 
@@ -387,13 +401,11 @@
                 if (toolbar) return; // Allow toolbar button clicks without starting crop drag
 
                 const container = document.getElementById('hybridcut-canvas-container');
-                const video = document.getElementById('hybridcut-video');
                 if (!container) return;
 
                 const cW = container.clientWidth;
                 const cH = container.clientHeight;
-                const natW = (video && video.videoWidth > 0) ? video.videoWidth : this.videoWidth;
-                const natH = (video && video.videoHeight > 0) ? video.videoHeight : this.videoHeight;
+                const { w: natW, h: natH } = this.shownSize();
                 const cAspect = cW / cH;
                 const vAspect = (natW > 0 && natH > 0) ? natW / natH : 16 / 9;
 

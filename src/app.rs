@@ -4848,8 +4848,10 @@ pub fn App() -> Element {
                                     let _ = eval(&js);
                                 },
                                 on_change_rotate: move |deg| {
-                                    rotate_deg.set(deg);
                                     let mut s = export_settings.read().clone();
+                                    let now = flip_mode.peek().clone();
+                                    s.custom_crop = s.custom_crop.map(|c| c.reoriented((*rotate_deg.peek(), &now), (deg, &now)));
+                                    rotate_deg.set(deg);
                                     s.rotate_deg = deg;
                                     let src = metadata.read().as_ref().map(|m| m.file_path.clone()).unwrap_or_default();
                                     default_container_for_rotation(&mut s, &src, deg);
@@ -5432,17 +5434,19 @@ pub fn App() -> Element {
 
             if *active_modal.read() == ModalType::VideoRotate {
                 if let Some(meta) = metadata.read().as_ref() {
-                    crate::tools::video::VideoRotateModal {
+                    crate::tools::rotate::VideoRotateModal {
                         video_path: meta.file_path.clone(),
-                        video_duration: meta.duration,
                         current_time: *current_time.read(),
-                        existing_rotation: meta.rotation,
-                        current_rotate_deg: *rotate_deg.read(),
-                        current_flip: flip_mode.read().clone(),
+                        rotate_deg: *rotate_deg.read(),
+                        flip: flip_mode.read().clone(),
                         on_apply: move |(degrees, flip_dir): (i32, String)| {
+                            let mut s = export_settings.read().clone();
+                            let old_flip = flip_mode.peek().clone();
+                            s.custom_crop = s
+                                .custom_crop
+                                .map(|c| c.reoriented((*rotate_deg.peek(), &old_flip), (degrees, &flip_dir)));
                             rotate_deg.set(degrees);
                             flip_mode.set(flip_dir.clone());
-                            let mut s = export_settings.read().clone();
                             s.rotate_deg = degrees;
                             s.flip = flip_dir.clone();
                             let src = metadata.read().as_ref().map(|m| m.file_path.clone()).unwrap_or_default();

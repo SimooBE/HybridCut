@@ -89,6 +89,64 @@ pub struct CropRect {
     pub height: f64,
 }
 
+impl CropRect {
+    /// The same part after a quarter turn to the right.
+    fn quarter_turn(self) -> Self {
+        Self { x: (1.0 - self.y - self.height).max(0.0), y: self.x, width: self.height, height: self.width }
+    }
+
+    fn flipped(self, flip: &str) -> Self {
+        match flip {
+            "horizontal" | "hflip" => Self { x: (1.0 - self.x - self.width).max(0.0), ..self },
+            "vertical" | "vflip" => Self { y: (1.0 - self.y - self.height).max(0.0), ..self },
+            _ => self,
+        }
+    }
+
+    /// A part of the video as it is in the file, on the video turned and then flipped like this.
+    pub fn oriented(self, rotate_deg: i32, flip: &str) -> Self {
+        let turns = rotate_deg.rem_euclid(360) / 90;
+        (0..turns).fold(self, |rect, _| rect.quarter_turn()).flipped(flip)
+    }
+
+    /// Keeps the crop on the same part of the picture when the video is turned or flipped again.
+    pub fn reoriented(self, from: (i32, &str), to: (i32, &str)) -> Self {
+        let back = (360 - from.0.rem_euclid(360)) % 360;
+        self.flipped(from.1).oriented(back, "none").oriented(to.0, to.1)
+    }
+}
+
+#[cfg(test)]
+mod crop_rect_tests {
+    use super::CropRect;
+
+    fn same(a: CropRect, b: (f64, f64, f64, f64)) {
+        let close = [(a.x, b.0), (a.y, b.1), (a.width, b.2), (a.height, b.3)].iter().all(|(a, b)| (a - b).abs() < 1e-9);
+        assert!(close, "{a:?} is not {b:?}");
+    }
+
+    #[test]
+    fn crop_moves_with_the_picture() {
+        let top_left = CropRect { x: 0.0, y: 0.0, width: 0.3, height: 0.5 };
+        same(top_left.oriented(90, "none"), (0.5, 0.0, 0.5, 0.3));
+        same(top_left.oriented(180, "none"), (0.7, 0.5, 0.3, 0.5));
+        same(top_left.oriented(0, "horizontal"), (0.7, 0.0, 0.3, 0.5));
+        same(top_left.oriented(90, "vertical"), (0.5, 0.7, 0.5, 0.3));
+    }
+
+    #[test]
+    fn turning_back_gives_the_same_crop() {
+        let rect = CropRect { x: 0.1, y: 0.2, width: 0.3, height: 0.4 };
+        for from in [(0, "none"), (90, "horizontal"), (180, "vertical"), (270, "horizontal")] {
+            for to in [(0, "none"), (90, "vertical"), (270, "none")] {
+                let there = rect.oriented(from.0, from.1).reoriented(from, to);
+                let direct = rect.oriented(to.0, to.1);
+                same(there, (direct.x, direct.y, direct.width, direct.height));
+            }
+        }
+    }
+}
+
 impl Default for CropRect {
     fn default() -> Self {
         Self {

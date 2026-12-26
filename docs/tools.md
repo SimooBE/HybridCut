@@ -92,7 +92,9 @@ Pick a preset, or move the sliders for light and color. The buttons at the top, 
 
 ### Rotate & Flip
 
-Turns the video in steps of 90°, or mirrors it.
+Turns the video in steps of 90°, or mirrors it. To only turn it, click the rotate button under the video. A right-click turns it the other way.
+
+If you also crop, the crop box stays on the same part of the picture.
 
 > [!NOTE]
 > Crop, color and flip need [Full re-encode](export-modes.md#full-re-encode). Turning an MP4 or MOV doesn't.

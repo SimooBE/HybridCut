@@ -364,15 +364,30 @@ pub fn free_output_path(dir: &str, name: &str, ext: &str) -> PathBuf {
     first
 }
 
-/// Crop, rotation and flip as filters.
+/// Rotation, flip and crop as filters. The crop comes last: it is chosen on the turned picture.
 pub fn frame_filters(settings: &crate::state::ExportSettings, metadata: &VideoMetadata) -> Vec<String> {
     let mut filters: Vec<String> = Vec::new();
     let has_crop = settings.aspect_ratio_crop != "original"
         && settings.aspect_ratio_crop != "none"
         && !settings.aspect_ratio_crop.is_empty();
+    if settings.rotate_deg != 0 {
+        match settings.rotate_deg {
+            90 => filters.push("transpose=1".to_string()),
+            180 => filters.push("transpose=2,transpose=2".to_string()),
+            270 => filters.push("transpose=2".to_string()),
+            _ => {}
+        }
+    }
+    if settings.flip == "horizontal" || settings.flip == "hflip" {
+        filters.push("hflip".to_string());
+    } else if settings.flip == "vertical" || settings.flip == "vflip" {
+        filters.push("vflip".to_string());
+    }
     if has_crop {
         let src_w = if metadata.width > 0 { metadata.width as f64 } else { 1920.0 };
         let src_h = if metadata.height > 0 { metadata.height as f64 } else { 1080.0 };
+        let sideways = settings.rotate_deg.rem_euclid(180) == 90;
+        let (src_w, src_h) = if sideways { (src_h, src_w) } else { (src_w, src_h) };
         if settings.aspect_ratio_crop == "custom" && settings.custom_crop.is_some() {
             let c = settings.custom_crop.as_ref().unwrap();
             let crop_w = ((src_w * c.width / 2.0).floor() as i64 * 2).clamp(2, src_w as i64);
@@ -412,19 +427,6 @@ pub fn frame_filters(settings: &crate::state::ExportSettings, metadata: &VideoMe
             filters.push(format!("crop={}:{}:{}:{}", crop_w, crop_h, crop_x, crop_y));
         }
     }
-    if settings.rotate_deg != 0 {
-        match settings.rotate_deg {
-            90 => filters.push("transpose=1".to_string()),
-            180 => filters.push("transpose=2,transpose=2".to_string()),
-            270 => filters.push("transpose=2".to_string()),
-            _ => {}
-        }
-    }
-    if settings.flip == "horizontal" || settings.flip == "hflip" {
-        filters.push("hflip".to_string());
-    } else if settings.flip == "vertical" || settings.flip == "vflip" {
-        filters.push("vflip".to_string());
-    }
     filters
 }
 
@@ -434,7 +436,8 @@ pub fn find_black_borders(settings: &mut crate::state::ExportSettings, source_fi
         return false;
     }
     settings.custom_crop =
-        detect_black_border_crop(source_file, metadata.width, metadata.height, metadata.duration);
+        detect_black_border_crop(source_file, metadata.width, metadata.height, metadata.duration)
+            .map(|crop| crop.oriented(settings.rotate_deg, &settings.flip));
     let found = settings.custom_crop.is_some();
     settings.aspect_ratio_crop = if found { "custom" } else { "original" }.to_string();
     found
