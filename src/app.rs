@@ -4165,6 +4165,14 @@ pub fn App() -> Element {
         crate::media::command_log::clear_all_commands();
     };
 
+    let window_open = *active_modal.read() != ModalType::None
+        || *show_report_problem.read()
+        || *show_close_confirm.read()
+        || *show_close_video_confirm.read()
+        || alert_dialog.read().is_some()
+        || missing_media_prompt.read().is_some()
+        || chapter_import_prompt.read().is_some();
+
     rsx! {
         div {
             class: "flex flex-col h-screen w-screen bg-zinc-950 text-zinc-100 overflow-hidden font-sans select-none outline-none relative",
@@ -4173,11 +4181,22 @@ pub fn App() -> Element {
             ondragover: handle_drag_over,
             ondragleave: handle_drag_leave,
             ondrop: handle_drop,
+            // Read by timeline.js, which has the keys for playing and for In and Out.
+            "data-window-open": if window_open { "1" } else { "0" },
             onkeydown: move |evt: KeyboardEvent| {
                 let ctrl = evt.modifiers().ctrl();
                 let shift = evt.modifiers().shift();
                 let alt = evt.modifiers().alt();
                 let key_str = evt.key().to_string().to_lowercase();
+
+                // Behind an open window nothing may change. What still works: zoom, and closing
+                // the queue and Command History with the keys that open them.
+                let closes_window = (key_str == "j" && *active_modal.read() == ModalType::Queue)
+                    || (key_str == "l" && *active_modal.read() == ModalType::CommandHistory);
+                let zooms = matches!(key_str.as_str(), "+" | "=" | "-" | "_" | "0");
+                if window_open && !(ctrl && (closes_window || zooms)) {
+                    return;
+                }
 
                 if ctrl && shift && key_str == "s" {
                     handle_take_snapshot();
@@ -5396,9 +5415,8 @@ pub fn App() -> Element {
 
             if *active_modal.read() == ModalType::AudioMux {
                 if let Some(meta) = metadata.read().as_ref() {
-                    crate::tools::audio::AudioMuxModal {
-                        video_path: meta.file_path.clone(),
-                        metadata: Some(meta.clone()),
+                    crate::tools::audio_track::AudioTrackModal {
+                        video: meta.clone(),
                         on_close: move |_| active_modal.set(ModalType::None),
                     }
                 }

@@ -1447,7 +1447,7 @@ pub struct AppSettings {
     pub shortcut_preset: String,
     #[serde(default, alias = "customFfmpegPath")]
     pub custom_ffmpeg_path: String,
-    /// Languages someone added in the Track Multiplexer.
+    /// Languages someone added in Combine Tracks.
     #[serde(default, alias = "ownLanguages")]
     pub own_languages: Vec<String>,
     #[serde(default, alias = "customFfprobePath")]

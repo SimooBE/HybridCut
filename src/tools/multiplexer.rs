@@ -476,7 +476,7 @@ async fn make_file(
     for args in plan.cover_step.iter().chain([&plan.args]) {
         let is_main = args == &plan.args;
         let log_id = crate::media::command_log::start_command(
-            "Track Multiplexer",
+            "Combine Tracks",
             &ffmpeg.to_string_lossy(),
             args,
             args.last().cloned(),
@@ -794,7 +794,7 @@ pub fn MultiplexerModal(
 
     let default_name = |path: &str| {
         let name = Path::new(path).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        if name.is_empty() { String::new() } else { format!("{}_muxed", name) }
+        if name.is_empty() { String::new() } else { format!("{}_combined", name) }
     };
     let folder_of = |path: &str| Path::new(path).parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
     let mut name = use_signal(|| default_name(&video_path));
@@ -934,7 +934,7 @@ pub fn MultiplexerModal(
             progress.set(0.0);
             error_msg.set(None);
             saved_path.set(None);
-            crate::media::taskbar::start_standalone("Track Multiplexer");
+            crate::media::taskbar::start_standalone("Combine Tracks");
             let (cancelled, child_pid, unfinished) = (cancelled.clone(), child_pid.clone(), unfinished.clone());
             spawn(async move {
                 match make_file(now, clips, out_file.clone(), cancelled, child_pid, unfinished.clone(), progress).await {
@@ -989,7 +989,7 @@ pub fn MultiplexerModal(
 
                 div { class: "px-5 py-3.5 border-b border-zinc-800 bg-[#15161a] flex items-center justify-between gap-4 shrink-0",
                     div { class: "min-w-0",
-                        h3 { class: "font-semibold text-zinc-100 text-sm", "Track Multiplexer" }
+                        h3 { class: "font-semibold text-zinc-100 text-sm", "Combine Tracks" }
                         p { class: "text-[11px] text-zinc-500 mt-0.5", "Puts everything that is ticked into one MKV file, without re-encoding" }
                     }
                     div { class: "flex items-center gap-3 shrink-0",

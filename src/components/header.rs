@@ -961,7 +961,7 @@ pub fn Header(
                                 r#type: "button",
                                 class: "w-full flex items-center justify-between px-3.5 py-2 hover:bg-teal-500/15 hover:text-teal-200 text-left transition cursor-pointer",
                                 onclick: move |_| open_tool(crate::state::ModalType::MkvMultiplexer),
-                                span { "Track Multiplexer..." }
+                                span { "Combine Tracks..." }
                             }
 
                             button {
@@ -969,7 +969,7 @@ pub fn Header(
                                 disabled: !has_file,
                                 class: "w-full flex items-center justify-between px-3.5 py-2 hover:bg-teal-500/15 hover:text-teal-200 disabled:opacity-40 text-left transition cursor-pointer",
                                 onclick: move |_| open_tool(crate::state::ModalType::AudioMux),
-                                span { "Audio Track Editor..." }
+                                span { "Replace Audio..." }
                             }
 
                             button {

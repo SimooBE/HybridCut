@@ -34,10 +34,12 @@ fn pieces(range: f64, length: f64) -> (usize, f64) {
 
 /// Small number field with up and down buttons.
 #[component]
-fn NumberField(value: Signal<String>, step: f64, min: f64) -> Element {
+pub fn NumberField(value: Signal<String>, step: f64, min: f64) -> Element {
     let mut value = value;
     let mut change = move |by: f64| {
-        let next = (number(&value.read()) + by).max(min);
+        let now = value.read().trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite()).unwrap_or(0.0);
+        // Rounded: 0.1 + 0.05 would be shown as 0.15000000000000002.
+        let next = (((now + by) * 1000.0).round() / 1000.0 + 0.0).max(min);
         value.set(next.to_string());
     };
     rsx! {

@@ -868,6 +868,9 @@
                 if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
                     return; // Ignore shortcuts while editing inputs
                 }
+                // Nothing may change behind an open window.
+                const app = document.getElementById('hc-app');
+                if (app && app.dataset.windowOpen === '1') return;
                 const key = e.key;
                 // Ctrl/Alt combinations belong to the app (Ctrl+O opens a file, it doesn't set Out).
                 if ((e.ctrlKey || e.metaKey || e.altKey) && !key.startsWith('Arrow')) {

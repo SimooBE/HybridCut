@@ -15,11 +15,11 @@ HybridCut can do more than cut. This page helps you find the right tool, and tel
 | Sound and lips don't match | [Fix Audio / Video Sync](#fix-audio--video-sync) |
 | Sound on one side only | [Repair Stereo Channel](#repair-stereo-channel) |
 | Too quiet or too loud | [Normalize Audio Loudness](#normalize-audio-loudness) |
-| I need another soundtrack | [Audio Track Editor](#audio-track-editor) |
+| I need another soundtrack | [Replace Audio](#replace-audio) |
 | I only need the sound | [Extract Audio](#extract-audio) |
 | I want a GIF | [Export as GIF/WebP](#export-as-gifwebp) |
 | Wrong file type, or several files | [Remux & Merge](#remux--merge) |
-| Add subtitles or chapters | [Track Multiplexer](#track-multiplexer) |
+| Add subtitles or chapters | [Combine Tracks](#combine-tracks) |
 
 <br clear="right">
 
@@ -124,9 +124,11 @@ Brings the sound to a standard level and saves a copy next to your video.
 | **−16 LUFS** | Podcasts and speech |
 | **−23 / −24 LUFS** | TV in Europe / the US |
 
-### Audio Track Editor
+### Replace Audio
 
-Adds a sound file to your video. It can replace the original sound, or be a second track next to it. The picture is not re-encoded.
+Puts other audio into your video: a sound file, or the sound of another video. It can replace the original audio, or be a second track next to it. The picture is not re-encoded, and the file type stays the same.
+
+Does the new audio start too early or too late? Change the **Delay**.
 
 ### Extract Audio
 
@@ -151,7 +153,7 @@ Short clips work best. If the file is too big, choose a smaller width, fewer fra
 - **Remux each video** saves a separate copy of each one. They don't have to match.
 - **Merge into one video** joins them, in the order of the list. They need the same codec, size and frame rate. If they don't match, use **File > Append Video**, which can re-encode them.
 
-### Track Multiplexer
+### Combine Tracks
 
 Builds one MKV file from separate parts: video, extra audio, subtitles, chapters, fonts and a cover image. Nothing is re-encoded.
 
