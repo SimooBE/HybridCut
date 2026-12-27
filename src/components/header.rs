@@ -277,7 +277,7 @@ pub fn Header(
 
     rsx! {
         header {
-            class: "h-14 bg-[#15161a] border-b border-zinc-800 px-4 flex items-center justify-between shrink-0 select-none text-base z-40 relative",
+            class: "h-14 bg-[#15161a] border-b border-zinc-800 px-4 flex items-center justify-between shrink-0 select-none text-base z-50 relative",
 
             if *active_menu.read() != OpenMenu::None {
                 div {
