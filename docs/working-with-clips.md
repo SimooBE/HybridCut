@@ -19,7 +19,8 @@ Click a clip to work on it. The playhead jumps to its first frame. Double-click 
 | **5** | Loop | [Repeat the clip](#repeat-a-clip) |
 | **6** | Jump | Go to the start of the clip |
 | **7** | Sound | Mute only this clip |
-| **8** | Delete | Remove the clip from the list. Your video file is not touched. |
+| **8** | Speed | [Make the clip faster or slower](#make-a-clip-faster-or-slower) |
+| **9** | Delete | Remove the clip from the list. Your video file is not touched. |
 
 Below the controls you see the clip's first frame (In), last frame (Out), length and number of frames.
 

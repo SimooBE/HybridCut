@@ -61,6 +61,7 @@ HybridCut checks your video and recommends a mode. You make the final choice. [R
 **Cutting**
 - In and Out are the first and last frame you export
 - Split, combine, reorder, loop and name clips
+- Make a clip faster or slower
 - Preview only the parts you are keeping
 - Save clips as separate files, one merged file, or chapters
 
@@ -100,6 +101,7 @@ HybridCut checks your video and recommends a mode. You make the final choice. [R
 
 **Bigger jobs**
 - Batch process many files
+- Make videos smaller
 - Export queue
 - Join videos without re-encoding when they match
 - Export to a target file size
