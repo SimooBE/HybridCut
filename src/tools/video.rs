@@ -544,12 +544,6 @@ pub fn RemuxMergeModal(
             footer: rsx! {
                 button {
                     r#type: "button",
-                    onclick: move |_| on_close.call(()),
-                    class: "px-4 py-2 text-sm font-semibold text-zinc-400 hover:text-white hover:bg-zinc-800 rounded-md transition cursor-pointer",
-                    "Close"
-                }
-                button {
-                    r#type: "button",
                     disabled: *is_working.read() || files.read().is_empty(),
                     onclick: start,
                     class: "px-5 py-2 bg-[#e2ff22] hover:bg-[#a7cb12] text-black rounded-md text-sm font-bold transition cursor-pointer disabled:opacity-40",

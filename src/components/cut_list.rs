@@ -6,6 +6,24 @@ use crate::state::{
 };
 use crate::time_utils::{format_compact_timecode, format_timecode};
 
+const WAIT_FOR_RELEASE: &str = r#"
+    const list = document.getElementById('clip-list');
+    let step = 0;
+    const move = (e) => {
+        const box = list.getBoundingClientRect();
+        step = e.clientY < box.top + 40 ? -12 : (e.clientY > box.bottom - 40 ? 12 : 0);
+    };
+    const timer = setInterval(() => { if (list && step) list.scrollTop += step; }, 16);
+    if (list) window.addEventListener('mousemove', move);
+    await new Promise((done) => {
+        window.addEventListener('mouseup', done, { once: true, capture: true });
+        window.addEventListener('blur', done, { once: true });
+    });
+    clearInterval(timer);
+    window.removeEventListener('mousemove', move);
+    return true;
+"#;
+
 #[component]
 fn CutCard(
     seg: Segment,
@@ -22,6 +40,7 @@ fn CutCard(
     mut extension_unit: Signal<String>,
     mut color_picker_segment_id: Signal<Option<String>>,
     mut dragged_idx: Signal<Option<usize>>,
+    mut drop_idx: Signal<Option<usize>>,
     on_select_segment: EventHandler<String>,
     on_toggle_select_segment: EventHandler<(String, bool, bool)>,
     on_seek: EventHandler<f64>,
@@ -51,7 +70,11 @@ fn CutCard(
     let is_dragging_this = *dragged_idx.read() == Some(idx);
     let is_color_picker_open = color_picker_segment_id.read().as_deref() == Some(&seg_id);
 
-    let card_style = format!("--clip-color: {};", clip_color);
+    let drop_mark = match (*dragged_idx.read(), *drop_idx.read()) {
+        (Some(from), Some(to)) if to == idx && from != to => " box-shadow: 0 0 0 2px rgb(var(--accent-raw-rgb));",
+        _ => "",
+    };
+    let card_style = format!("--clip-color: {};{}", clip_color, drop_mark);
     let card_state_class = if is_active {
         "hc-clip-card is-active"
     } else if is_selected {
@@ -96,26 +119,9 @@ fn CutCard(
         div {
             class: "{card_class}",
             style: "{card_style}",
-            draggable: if can_drag { "true" } else { "false" },
-            ondragstart: move |_| {
-                dragged_idx.set(Some(idx));
-            },
-            ondragover: move |e| {
-                if can_drag {
-                    e.prevent_default();
-                }
-            },
-            ondragend: move |_| {
-                dragged_idx.set(None);
-            },
-            ondrop: move |e| {
-                e.prevent_default();
-                let from_idx_opt = *dragged_idx.read();
-                if let Some(from_idx) = from_idx_opt {
-                    dragged_idx.set(None);
-                    if from_idx != idx {
-                        on_reorder_segment.call((from_idx, idx));
-                    }
+            onmouseenter: move |_| {
+                if dragged_idx.peek().is_some() {
+                    drop_idx.set(Some(idx));
                 }
             },
             onclick: move |e| {
@@ -142,9 +148,24 @@ fn CutCard(
                     if can_drag {
                         div {
                             class: "cursor-grab active:cursor-grabbing text-zinc-500 hover:text-zinc-300 p-0.5 -ml-1 shrink-0",
-                            title: "Drag to reorder clip",
+                            title: "Drag onto another clip to swap them",
+                            onmousedown: move |e: MouseEvent| {
+                                e.prevent_default();
+                                e.stop_propagation();
+                                dragged_idx.set(Some(idx));
+                                drop_idx.set(Some(idx));
+                                spawn(async move {
+                                    let _ = dioxus::document::eval(WAIT_FOR_RELEASE).await;
+                                    let to = *drop_idx.peek();
+                                    dragged_idx.set(None);
+                                    drop_idx.set(None);
+                                    if let Some(to) = to.filter(|to| *to != idx) {
+                                        on_reorder_segment.call((idx, to));
+                                    }
+                                });
+                            },
                             svg {
-                                class: "w-3.5 h-3.5",
+                                class: "w-4 h-4",
                                 view_box: "0 0 24 24",
                                 fill: "currentColor",
                                 circle { cx: "9", cy: "5", r: "1.5" }
@@ -422,7 +443,7 @@ fn CutCard(
                         button {
                             r#type: "button",
                             title: "Delete clip",
-                            class: "p-0.5 hover:bg-rose-500/20 text-rose-400 hover:text-rose-300 rounded transition cursor-pointer",
+                            class: "p-0.5 hover:bg-rose-500/20 text-zinc-500 hover:text-rose-400 rounded transition cursor-pointer",
                             onclick: {
                                 let s_id = seg_id.clone();
                                 move |e: MouseEvent| {
@@ -666,6 +687,7 @@ pub fn CutList(
     let mut extension_amount = use_signal(|| "5".to_string());
     let mut extension_unit = use_signal(|| "seconds".to_string());
     let dragged_idx = use_signal(|| Option::<usize>::None);
+    let drop_idx = use_signal(|| Option::<usize>::None);
 
     dioxus::desktop::use_wry_event_handler(move |event, _| {
         if let dioxus::desktop::tao::event::Event::WindowEvent { event, .. } = event {
@@ -789,7 +811,7 @@ pub fn CutList(
                 }
             }
 
-            div { class: "flex-1 overflow-y-auto p-2.5 space-y-2 bg-[#101115]",
+            div { id: "clip-list", class: "flex-1 overflow-y-auto p-2.5 space-y-2 bg-[#101115]",
                 if segments.is_empty() {
                     div { class: "p-4 text-center text-xs text-zinc-500",
                         "No clips created."
@@ -827,6 +849,7 @@ pub fn CutList(
                                 extension_unit: extension_unit,
                                 color_picker_segment_id: color_picker_segment_id,
                                 dragged_idx: dragged_idx,
+                                drop_idx: drop_idx,
                                 on_select_segment: on_select_segment,
                                 on_toggle_select_segment: on_toggle_select_segment,
                                 on_seek: on_seek,

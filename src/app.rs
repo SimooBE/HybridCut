@@ -1192,39 +1192,21 @@ fn reorder_segments_helper(
     history_future: Signal<Vec<Vec<Segment>>>,
     mut active_segment_id: Signal<Option<String>>,
     mut selected_segment_ids: Signal<Vec<String>>,
-    mut current_time: Signal<f64>,
     mut is_dirty: Signal<bool>,
-    duration: f64,
-    fps: f64,
-) {
+) -> Option<f64> {
     let segs_len = segments.read().len();
     if from_idx >= segs_len || to_idx >= segs_len || from_idx == to_idx {
-        return;
-    }
-    let mut segs = segments.read().clone();
-    let mut moved = segs.remove(from_idx);
-
-    let frame = 1.0 / fps.max(1.0);
-    let half = frame * 0.5;
-    let raw_start = if to_idx > 0 { segs[to_idx - 1].end } else { 0.0 };
-    let raw_end = if to_idx < segs.len() { segs[to_idx].start } else { duration };
-    let new_start = ((raw_start / frame).round() * frame).max(0.0);
-    let new_end = if duration - raw_end <= half { duration } else { (raw_end / frame).round() * frame };
-    if new_end - new_start <= half {
-        return;
+        return None;
     }
     record_history_fn(segments, history_past, history_future);
-    moved.start = new_start;
-    moved.end = new_end;
-    moved.loop_start = None;
-    moved.loop_end = None;
-    segs.insert(to_idx, moved.clone());
+    let mut segs = segments.read().clone();
+    let moved = segs[from_idx].clone();
+    segs.swap(from_idx, to_idx);
     segments.set(segs.clone());
     active_segment_id.set(Some(moved.id.clone()));
     selected_segment_ids.set(vec![moved.id.clone()]);
-
-    current_time.set(moved.start);
     is_dirty.set(true);
+    Some(moved.start)
 }
 
 fn create_cut_job_from_state(
@@ -2344,7 +2326,7 @@ pub fn App() -> Element {
         let _ = eval(&js);
     };
 
-    let on_seek = move |target: f64| {
+    let mut on_seek = move |target: f64| {
         let dur = metadata.read().as_ref().map(|m| m.duration).unwrap_or(1.0);
         let clamped = target.clamp(0.0, dur);
         current_time.set(clamped);
@@ -3054,8 +3036,8 @@ pub fn App() -> Element {
         let first_start = segs[0].start;
         active_segment_id.set(Some(first_id.clone()));
         selected_segment_ids.set(vec![first_id]);
-        current_time.set(first_start);
         segments.set(segs);
+        on_seek(first_start);
     };
 
     let on_shuffle_clips = move |_| {
@@ -3350,8 +3332,8 @@ pub fn App() -> Element {
         is_dirty.set(true);
     };
 
-    let on_reorder_segment = move |(from_idx, to_idx): (usize, usize)| {
-        reorder_segments_helper(
+    let mut on_reorder_segment = move |(from_idx, to_idx): (usize, usize)| {
+        let start = reorder_segments_helper(
             from_idx,
             to_idx,
             segments,
@@ -3359,29 +3341,17 @@ pub fn App() -> Element {
             history_future,
             active_segment_id,
             selected_segment_ids,
-            current_time,
             is_dirty,
-            metadata.read().as_ref().map(|m| m.duration).unwrap_or(0.0),
-            metadata.read().as_ref().map(|m| m.fps).unwrap_or(30.0),
         );
+        if let Some(start) = start {
+            on_seek(start);
+        }
     };
 
     let on_move_segment = move |(idx, direction): (usize, i32)| {
         let target = idx as i32 + direction;
         if target >= 0 {
-            reorder_segments_helper(
-                idx,
-                target as usize,
-                segments,
-                history_past,
-                history_future,
-                active_segment_id,
-                selected_segment_ids,
-                current_time,
-                is_dirty,
-                metadata.read().as_ref().map(|m| m.duration).unwrap_or(0.0),
-                metadata.read().as_ref().map(|m| m.fps).unwrap_or(30.0),
-            );
+            on_reorder_segment((idx, target as usize));
         }
     };
 

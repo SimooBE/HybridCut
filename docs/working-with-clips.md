@@ -12,7 +12,7 @@ Click a clip to work on it. The playhead jumps to its first frame. Double-click 
 
 | | Control | What it does |
 | :---: | :--- | :--- |
-| **1** | Handle | Drag to change the order of the clips |
+| **1** | Handle | Drag onto another clip to swap the two |
 | **2** | Color | Click to pick another color |
 | **3** | Name | Click to rename the clip. Export can use these names for your files. |
 | **4** | Arrows | Move the clip one place up or down |
@@ -44,7 +44,9 @@ With several clips selected, you can:
 
 ## Change the order
 
-Drag a clip by its handle, or use the arrows. The order matters when you export with **Merge into one file**: the clips are joined from top to bottom, and each clip brings its own sound with it.
+Drag a clip by its handle onto another clip, and the two swap places. The arrows swap a clip with the one above or below. Only the positions change, not the In and Out. The timeline shows the new order, and playback follows it too. The empty parts between your clips stay where they are.
+
+The order matters when you export with **Merge into one file**: the clips are joined from top to bottom, and each clip brings its own sound with it.
 
 **Clips > Sort Clips by Time** puts them back in the order of the video. **Shuffle Clips Order** mixes them at random.
 
@@ -107,7 +109,7 @@ To go the other way, choose **Clips > Copy Clip List**. It turns your clips into
 
 Click **Play Cuts Only**, the first button on the right under the video. HybridCut then skips everything outside your clips, so you see what stays before you export.
 
-It plays the clips in the order of the video, even if you changed their order in the list.
+If you changed the order of the clips, it plays them in your order.
 
 ---
 

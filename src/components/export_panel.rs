@@ -2269,12 +2269,6 @@ pub fn ExportModal(
                     div { class: "flex items-center gap-2",
                         button {
                             r#type: "button",
-                            onclick: move |_| on_close.call(()),
-                            class: "px-4 py-2 text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 rounded-md text-[12px] font-medium transition cursor-pointer",
-                            "Close"
-                        }
-                        button {
-                            r#type: "button",
                             disabled: webm_conflict,
                             onclick: move |_| {
                                 if webm_conflict { return; }

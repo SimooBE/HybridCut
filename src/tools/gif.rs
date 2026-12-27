@@ -317,6 +317,13 @@ pub fn GifMakerModal(
     let mut speed = use_signal(|| "1".to_string());
     let mut smooth = use_signal(|| true);
     let mut quality = use_signal(|| "high".to_string());
+    let usual_dir = if export_dir.trim().is_empty() {
+        Path::new(&video.file_path).parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default()
+    } else {
+        export_dir.trim().to_string()
+    };
+    let mut other_folder = use_signal(|| false);
+    let mut out_dir = use_signal(|| usual_dir.clone());
 
     let mut is_working = use_signal(|| false);
     let mut progress = use_signal(|| 0.0f64);
@@ -420,6 +427,11 @@ pub fn GifMakerModal(
     let file_name = format!("{}_{}s", base_name, start.round() as i64);
     let mut save_to = move |target: PathBuf| {
         let Some(file) = made.peek().clone() else { return };
+        if !target.parent().is_some_and(Path::is_dir) {
+            saved_path.set(None);
+            error_msg.set(Some("This folder doesn't exist. Choose another one.".to_string()));
+            return;
+        }
         match std::fs::copy(&file.path, &target) {
             Ok(_) => {
                 error_msg.set(None);
@@ -428,32 +440,24 @@ pub fn GifMakerModal(
             Err(e) => error_msg.set(Some(format!("The file could not be saved: {}", e))),
         }
     };
-    let save_as = {
-        let (file_name, export_dir, look) = (file_name.clone(), export_dir.clone(), look.clone());
-        let video_dir = Path::new(&video.file_path).parent().map(Path::to_path_buf);
-        move |_| {
-            let mut dialog = rfd::AsyncFileDialog::new()
-                .set_title("Save As")
-                .set_file_name(format!("{}.{}", file_name, look.ext()))
-                .add_filter(look.name(), &[look.ext()]);
-            let dir = if export_dir.is_empty() { video_dir.clone() } else { Some(PathBuf::from(&export_dir)) };
-            if let Some(dir) = dir.filter(|d| d.is_dir()) {
-                dialog = dialog.set_directory(dir);
-            }
-            spawn(async move {
-                if let Some(file) = dialog.save_file().await {
-                    save_to(file.path().to_path_buf());
-                }
-            });
-        }
+    let target_dir = if *other_folder.read() { out_dir.read().trim().to_string() } else { usual_dir.clone() };
+    let save = {
+        let (target_dir, ext) = (target_dir.clone(), look.ext());
+        move |_| save_to(crate::media::cutter::free_output_path(&target_dir, &file_name, ext))
     };
-    let save_to_folder = {
-        let (file_name, export_dir, ext) = (file_name.clone(), export_dir.clone(), look.ext());
-        move |_| save_to(crate::media::cutter::free_output_path(&export_dir, &file_name, ext))
+    let browse = move |_| {
+        spawn(async move {
+            if let Some(folder) = rfd::AsyncFileDialog::new().pick_folder().await {
+                out_dir.set(folder.path().to_string_lossy().to_string());
+                error_msg.set(None);
+            }
+        });
     };
 
     let rate_options: Vec<(String, String)> =
         rates.iter().map(|f| (format!("{:.3}", f), format!("{:.0}", f))).collect();
+    let field = "h-7 bg-zinc-900 border border-zinc-700 rounded-md px-2 text-xs text-zinc-100 focus:outline-none focus:border-teal-500";
+    let small_button = "px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded-md text-xs font-medium transition cursor-pointer shrink-0";
     let quiet_button = "px-4 py-2 text-xs font-semibold text-zinc-400 hover:text-white hover:bg-zinc-800 rounded-md transition cursor-pointer";
     let main_button = "px-4 py-2 bg-[#e2ff22] hover:bg-[#a7cb12] text-black disabled:opacity-40 disabled:cursor-not-allowed rounded-md text-xs font-bold transition cursor-pointer";
 
@@ -530,6 +534,30 @@ pub fn GifMakerModal(
                                 on_change: move |v| quality.set(v),
                             }
                         }
+                        Row {
+                            label: "Save to another folder",
+                            hint: if *other_folder.read() { String::new() } else { format!("Now: {usual_dir}") },
+                            Toggle {
+                                on: *other_folder.read(),
+                                on_change: move |v| {
+                                    other_folder.set(v);
+                                    error_msg.set(None);
+                                },
+                            }
+                        }
+                        if *other_folder.read() {
+                            div { class: "px-4 py-2.5 flex items-center gap-2",
+                                input {
+                                    class: "min-w-0 flex-1 {field}",
+                                    value: "{out_dir}",
+                                    oninput: move |e| {
+                                        out_dir.set(e.value());
+                                        error_msg.set(None);
+                                    },
+                                }
+                                button { r#type: "button", onclick: browse, class: "{small_button}", "Browse" }
+                            }
+                        }
                     }
 
                     if working {
@@ -578,17 +606,12 @@ pub fn GifMakerModal(
                     div { class: "flex items-center gap-2 shrink-0",
                         if working {
                             button { r#type: "button", onclick: move |_| stop_scan(&cancelled, &child_pid), class: "{quiet_button}", "Cancel" }
-                        } else {
-                            button { r#type: "button", onclick: move |_| on_close.call(()), class: "{quiet_button}", "Close" }
                         }
                         if let Some(saved) = saved_path.read().clone() {
                             button { r#type: "button", onclick: move |_| crate::state::show_item_in_folder(&saved), class: "{quiet_button}", "Open Folder" }
                         }
                         if ready {
-                            if !export_dir.is_empty() {
-                                button { r#type: "button", onclick: save_to_folder, class: "{quiet_button}", "Save to Output Folder" }
-                            }
-                            button { r#type: "button", onclick: save_as, class: "{main_button}", "Save As..." }
+                            button { r#type: "button", disabled: target_dir.is_empty(), onclick: save, class: "{main_button}", "Save {look.name()}" }
                         } else {
                             button { r#type: "button", disabled: working || !has_clip, onclick: create, class: "{main_button}", "Create {look.name()}" }
                         }

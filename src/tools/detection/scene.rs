@@ -329,8 +329,6 @@ pub fn SceneDetectModal(
                     div { class: "flex items-center gap-2 shrink-0",
                         if scanning {
                             button { r#type: "button", onclick: move |_| stop_scan(&cancelled, &child_pid), class: "{quiet_button}", "Cancel" }
-                        } else {
-                            button { r#type: "button", onclick: move |_| on_close.call(()), class: "{quiet_button}", "Close" }
                         }
                         if scanned {
                             button { r#type: "button", disabled: count == 0, onclick: create_clips, class: "{main_button}",

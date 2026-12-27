@@ -583,7 +583,7 @@
                 let target = this.getCurrentTime();
 
                 const atEndOfMedia = (dur > 0) ? (target >= dur - 0.15) : Boolean(v.ended);
-                if (atEndOfMedia) {
+                if (atEndOfMedia && this._order.length === 0) {
                     target = 0;
                     this.currentTime = 0;
                     this.updateUiPlayhead(0, true);
@@ -592,7 +592,7 @@
                     }
                 }
 
-                if (this._skipGapsEnabled && this._cutRanges && this._cutRanges.length > 0) {
+                if (this._order.length > 0 || (this._skipGapsEnabled && this._cutRanges && this._cutRanges.length > 0)) {
                     const jumpTarget = this._resolveSkipGapsStart(target);
                     if (jumpTarget !== null) {
                         target = jumpTarget;
@@ -1115,7 +1115,161 @@
             this._cutRanges = this._normalizeCutRanges(rawRanges);
         },
 
+        _order: [],
+        _orderMapped: false,
+        _orderIndex: -1,
+
+        setOrder(clips, mapped) {
+            const playing = this._order[this._orderIndex];
+            this._order = Array.isArray(clips) ? clips : [];
+            this._orderMapped = Boolean(mapped) && this._order.length > 0;
+            const holds = (c) => c && this.currentTime >= c.start - 0.001 && this.currentTime < c.end - 0.001;
+            this._orderIndex = playing ? this._order.findIndex(c => c.id === playing.id && holds(c)) : -1;
+            if (this._orderIndex < 0) {
+                this._orderIndex = this._order.findIndex(c => c.id === this.activeSegmentId);
+            }
+            if (!this.isDragging && !this.isScrubbing) this.updateUiPlayhead(this.currentTime);
+        },
+
+        setActiveSegment(id) {
+            this.activeSegmentId = id;
+            const index = this._order.findIndex(c => c.id === id);
+            if (index < 0 || index === this._orderIndex) return;
+            this._orderIndex = index;
+            if (!this.isDragging && !this.isScrubbing) this.updateUiPlayhead(this.currentTime);
+        },
+
+        _orderAt(t) {
+            const holds = (c) => c && t >= c.start - 0.001 && t < c.end - 0.001;
+            if (holds(this._order[this._orderIndex])) return this._orderIndex;
+            const index = this._order.findIndex(holds);
+            if (index >= 0) this._orderIndex = index;
+            return index;
+        },
+
+        _toTrack(t) {
+            if (!this._orderMapped) return t;
+            const video = document.getElementById('hybridcut-video');
+            const playing = Boolean(video) && (!video.paused || Boolean(video._shouldAutoPlay));
+            const now = this._order[this._orderIndex];
+            if (playing && now && t >= now.end - 0.001 && t < now.end + 0.5) return now.from + now.width;
+            const before = this._orderIndex;
+            const index = this._orderAt(t);
+            if (playing) this._orderIndex = before;
+            if (index >= 0) {
+                const c = this._order[index];
+                return c.from + ((t - c.start) / (c.end - c.start)) * c.width;
+            }
+            let place = 0;
+            let nearest = Infinity;
+            for (const c of this._order) {
+                if (Math.abs(t - c.start) < nearest) {
+                    nearest = Math.abs(t - c.start);
+                    place = c.from;
+                }
+                if (Math.abs(t - c.end) < nearest) {
+                    nearest = Math.abs(t - c.end);
+                    place = c.from + c.width;
+                }
+            }
+            return place;
+        },
+
+        _fromTrack(place) {
+            if (!this._orderMapped) return place;
+            let index = this._order.findIndex(c => place < c.from + c.width);
+            if (index < 0) index = this._order.length - 1;
+            this._orderIndex = index;
+            const c = this._order[index];
+            return c.start + Math.max(0, Math.min(1, (place - c.from) / c.width)) * (c.end - c.start);
+        },
+
+        _isRunning(video) {
+            const src = video.getAttribute('src') || video.src || '';
+            return !video.paused && (!video.ended || src.indexOf('/stream?') !== -1);
+        },
+
+        _isSkipped(piece) {
+            return Boolean(piece) && this._skipGapsEnabled && !piece.id;
+        },
+
+        _nextPiece(index) {
+            for (let i = index + 1; i < this._order.length; i++) {
+                if (!this._isSkipped(this._order[i])) return i;
+            }
+            return -1;
+        },
+
+        _orderStart(t) {
+            const last = 1.5 / this.getFps();
+            const c = this._order[this._orderIndex];
+            const finished = c && t >= c.end - last && t < c.end + 0.5;
+            if (!finished) {
+                const index = this._orderAt(t);
+                if (index >= 0 && !this._isSkipped(this._order[index])) return null;
+            }
+            let next = this._nextPiece(this._orderIndex);
+            if (next < 0) next = Math.max(0, this._nextPiece(-1));
+            this._orderIndex = next;
+            return this._order[next].start;
+        },
+
+        _playNextInOrder(video) {
+            const next = this._nextPiece(this._orderIndex);
+            if (next < 0) return false;
+            this._orderIndex = next;
+            this._jumpWhilePlaying(video, this._order[next].start);
+            return true;
+        },
+
+        _followOrder(video, t) {
+            const c = this._order[this._orderIndex];
+            const skipped = this._isSkipped(c);
+            if (c && !skipped && t >= c.start - 0.06 && t < c.end - 0.025) return false;
+            const finished = c && t >= c.end - 0.025 && t < c.end + 0.5;
+            if (!finished) {
+                const index = this._orderAt(t);
+                if (index >= 0 && !this._isSkipped(this._order[index])) return false;
+            }
+            const next = this._nextPiece(this._orderIndex);
+            if (finished && next >= 0 && Math.abs(this._order[next].start - c.end) < 0.01) {
+                if (t >= c.end - 0.005) this._orderIndex = next;
+                return false;
+            }
+            this._lastGapJumpAt = Date.now();
+            if (this._playNextInOrder(video)) return true;
+            const stop = c || this._order[this._order.length - 1];
+            this._stopPlayingAt(video, Math.max(stop.start, stop.end - 1 / this.getFps()));
+            return true;
+        },
+
+        _jumpWhilePlaying(video, time) {
+            this.currentTime = time;
+            video._shouldAutoPlay = true;
+            this._performVideoSeek(video, time, true);
+            this.updateUiPlayhead(time, true);
+            this.checkPlayheadAutoScroll(time);
+            this.throttleSendTime(time);
+            if (video.paused) {
+                video.play().catch(() => {});
+            }
+        },
+
+        _stopPlayingAt(video, time) {
+            video._shouldAutoPlay = false;
+            video.pause();
+            this.currentTime = time;
+            this._performVideoSeek(video, time, true);
+            this.updateUiPlayhead(time, true);
+            this.checkPlayheadAutoScroll(time);
+            this.throttleSendTime(time);
+            if (window.__sendTimelinePlayback) {
+                window.__sendTimelinePlayback(false);
+            }
+        },
+
         _resolveSkipGapsStart(t) {
+            if (this._order.length > 0) return this._orderStart(t);
             const ranges = this._cutRanges;
             if (!this._skipGapsEnabled || !ranges || ranges.length === 0) return null;
             for (let i = 0; i < ranges.length; i++) {
@@ -1134,10 +1288,12 @@
 
         _handleSkipGapsPlayback(video, t) {
             const ranges = this._cutRanges;
-            if (!this._skipGapsEnabled || !ranges || ranges.length === 0) return false;
-            if (this.activePlaySegment || video.paused || video.ended) return false;
+            const ordered = this._order.length > 0;
+            if (!ordered && (!this._skipGapsEnabled || !ranges || ranges.length === 0)) return false;
+            if (this.activePlaySegment || !this._isRunning(video)) return false;
             const now = Date.now();
             if (now - (this._lastGapJumpAt || 0) < 180) return false;
+            if (ordered) return this._followOrder(video, t);
 
             for (let i = 0; i < ranges.length; i++) {
                 const r = ranges[i];
@@ -1156,29 +1312,11 @@
 
             this._lastGapJumpAt = now;
             if (nextRange) {
-                this.currentTime = nextRange.start;
-                video._shouldAutoPlay = true;
-                this._performVideoSeek(video, nextRange.start, true);
-                this.updateUiPlayhead(nextRange.start, true);
-                this.checkPlayheadAutoScroll(nextRange.start);
-                this.throttleSendTime(nextRange.start);
-                if (video.paused) {
-                    video.play().catch(() => {});
-                }
+                this._jumpWhilePlaying(video, nextRange.start);
                 return true;
             }
 
-            const lastEnd = ranges[ranges.length - 1].end;
-            video._shouldAutoPlay = false;
-            video.pause();
-            this.currentTime = lastEnd;
-            this._performVideoSeek(video, lastEnd, true);
-            this.updateUiPlayhead(lastEnd, true);
-            this.checkPlayheadAutoScroll(lastEnd);
-            this.throttleSendTime(lastEnd);
-            if (window.__sendTimelinePlayback) {
-                window.__sendTimelinePlayback(false);
-            }
+            this._stopPlayingAt(video, ranges[ranges.length - 1].end);
             return true;
         },
 
@@ -1781,7 +1919,7 @@
 
             let playbackRafId = null;
             const updatePlaybackPlayhead = () => {
-                if (!video.paused && !video.ended) {
+                if (self._isRunning(video)) {
                     if (!self.isDragging && !self.isScrubbing && !video.seeking && !self._streamReloading && !self._streamReloadTimer && self._seekTo === undefined) {
                         const t = (self._streamOffset || 0) + video.currentTime;
                         if (!(self.currentTime > 0.05 && video.currentTime === 0 && !video.ended && (self._streamOffset || 0) === 0)) {
@@ -1823,11 +1961,24 @@
                 }
             };
 
+            const followPlayback = () => {
+                if (playbackRafId) cancelAnimationFrame(playbackRafId);
+                playbackRafId = requestAnimationFrame(updatePlaybackPlayhead);
+            };
+            for (const event of ['playing', 'seeked']) {
+                video.addEventListener(event, () => {
+                    if (!video.paused && !playbackRafId) followPlayback();
+                });
+            }
+
             video.addEventListener('ended', () => {
                 this._clearPlayWatchdog();
                 if (playbackRafId) {
                     cancelAnimationFrame(playbackRafId);
                     playbackRafId = null;
+                }
+                if (this._order.length > 0 && !this.activePlaySegment && !this.isDragging && !this.isScrubbing) {
+                    if (this._playNextInOrder(video)) return;
                 }
                 const endedTime = this.getCurrentTime();
                 const dur = this.getDuration();
@@ -1910,8 +2061,7 @@
                 if (window.__sendTimelinePlayback) {
                     window.__sendTimelinePlayback(true);
                 }
-                if (playbackRafId) cancelAnimationFrame(playbackRafId);
-                playbackRafId = requestAnimationFrame(updatePlaybackPlayhead);
+                followPlayback();
                 if (this.activePlaySegment && this._checkSegmentEnd) {
                     if (this.segmentRafId) cancelAnimationFrame(this.segmentRafId);
                     this.segmentRafId = requestAnimationFrame(this._checkSegmentEnd);
@@ -1926,11 +2076,13 @@
             const x = Math.max(0, Math.min(rect.width, clientX - rect.left));
             const pct = rect.width > 0 ? (x / rect.width) : 0;
             const dur = this.getDuration();
-            let time = pct * dur;
+            let time = this._fromTrack(pct * dur);
 
             const fps = this.getFps();
             const frameSec = 1 / fps;
             time = Math.round(time / frameSec) * frameSec;
+            const clip = this._orderMapped ? this._order[this._orderIndex] : null;
+            if (clip) time = Math.max(clip.start, Math.min(clip.end - frameSec, time));
             return Math.max(0, Math.min(dur, time));
         },
 
@@ -2178,7 +2330,7 @@
 
             this.currentTime = time;
             const dur = this.getDuration();
-            const pct = dur > 0 ? Math.max(0, Math.min(100, (time / dur) * 100)) : 0;
+            const pct = dur > 0 ? Math.max(0, Math.min(100, (this._toTrack(time) / dur) * 100)) : 0;
 
             const playhead = document.getElementById('timeline-playhead');
             if (playhead) {
@@ -2257,7 +2409,7 @@
 
             const paddingLeft = parseFloat(window.getComputedStyle(scrollContainer).paddingLeft) || track.offsetLeft || 12;
             const trackWidth = track.clientWidth || track.offsetWidth || track.scrollWidth;
-            const playheadRatio = safeTime / dur;
+            const playheadRatio = this._toTrack(safeTime) / dur;
             const playheadScrollX = paddingLeft + (playheadRatio * trackWidth);
 
             const targetScrollLeft = Math.max(0, Math.round(playheadScrollX - (containerWidth / 2)));
@@ -2338,7 +2490,7 @@
             const safeTime = Math.max(0, Math.min(dur, time));
             const paddingLeft = track ? (track.offsetLeft || 12) : 12;
             const trackWidth = track ? (track.offsetWidth || track.scrollWidth) : container.scrollWidth;
-            const playheadPx = paddingLeft + (safeTime / dur) * trackWidth;
+            const playheadPx = paddingLeft + (this._toTrack(safeTime) / dur) * trackWidth;
             const viewLeft = container.scrollLeft;
             const viewWidth = container.clientWidth;
             const viewRight = viewLeft + viewWidth;

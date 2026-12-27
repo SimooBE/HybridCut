@@ -299,12 +299,6 @@ pub fn ClipsModal(
                     div { class: "flex items-center gap-2 shrink-0",
                         button {
                             r#type: "button",
-                            onclick: move |_| on_close.call(()),
-                            class: "px-4 py-2 text-xs font-semibold text-zinc-400 hover:text-white hover:bg-zinc-800 rounded-md transition cursor-pointer",
-                            "Close"
-                        }
-                        button {
-                            r#type: "button",
                             disabled: count == 0,
                             onclick: create,
                             class: "px-4 py-2 bg-[#e2ff22] hover:bg-[#a7cb12] text-black disabled:opacity-40 disabled:cursor-not-allowed rounded-md text-xs font-bold transition cursor-pointer",

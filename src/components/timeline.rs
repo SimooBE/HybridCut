@@ -75,13 +75,21 @@ pub fn Timeline(
         .map(|m| if m.fps > 0.0 { m.fps } else { 30.0 })
         .unwrap_or(if fps > 0.0 { fps } else { 30.0 });
     let peek_time = *current_time.peek();
-    let playhead_pct = ((peek_time / effective_duration) * 100.0).clamp(0.0, 100.0);
-
-    let is_reordered = is_clip_order_changed(&segments);
-    let clip_positions = compute_timeline_clip_positions(&segments, is_reordered);
-
     let mut zoom = use_signal(|| 1.0f64);
     let mut timeline_view = use_signal(|| "timeline".to_string());
+
+    let is_reordered = is_clip_order_changed(&segments);
+    let pieces = if is_reordered { timeline_pieces(&segments, effective_duration) } else { Vec::new() };
+    let clip_positions: Vec<TimelineClipPosition> = if is_reordered {
+        pieces.iter().filter(|p| !p.segment_id.is_empty()).cloned().collect()
+    } else {
+        compute_timeline_clip_positions(&segments, false)
+    };
+    let shows_order = is_reordered && *timeline_view.read() == "timeline";
+    let playhead_place =
+        if shows_order { place_on_timeline(&pieces, active_segment_id.as_deref(), peek_time) } else { peek_time };
+    let playhead_pct = ((playhead_place / effective_duration) * 100.0).clamp(0.0, 100.0);
+    let order_js = if is_reordered { order_list(&pieces) } else { "[]".to_string() };
     let last_js_time = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(-1.0f64)));
 
     let cur_zoom = *zoom.read();
@@ -120,10 +128,16 @@ pub fn Timeline(
     use_effect(use_reactive((&active_segment_id,), move |(act_id,)| {
         let id_val = act_id.as_deref().unwrap_or("");
         let sync_js = format!(
-            "if (window.__hybridcutTimeline) {{ window.__hybridcutTimeline.activeSegmentId = {:?}; }}",
+            "if (window.__hybridcutTimeline) {{ window.__hybridcutTimeline.setActiveSegment({:?}); }}",
             id_val
         );
         let _ = dioxus::document::eval(&sync_js);
+    }));
+
+    use_effect(use_reactive((&order_js, &shows_order), move |(order, mapped)| {
+        let _ = dioxus::document::eval(&format!(
+            "if (window.__hybridcutTimeline) window.__hybridcutTimeline.setOrder({order}, {mapped});"
+        ));
     }));
 
     use_hook(|| {
@@ -417,6 +431,17 @@ pub fn Timeline(
                     {
                         let selected_zoom = (cur_zoom.round() as i32).clamp(1, 20);
                         rsx! {
+                            svg {
+                                class: "w-4 h-4 text-zinc-500 shrink-0",
+                                view_box: "0 0 24 24",
+                                fill: "none",
+                                stroke: "currentColor",
+                                stroke_width: "2",
+                                circle { cx: "11", cy: "11", r: "7" }
+                                line { x1: "20", y1: "20", x2: "16", y2: "16" }
+                                line { x1: "11", y1: "8", x2: "11", y2: "14" }
+                                line { x1: "8", y1: "11", x2: "14", y2: "11" }
+                            }
                             select {
                                 id: "timeline-zoom-select",
                                 class: "main-tool-select bg-zinc-950 border border-zinc-700 text-zinc-300 text-xs rounded-md px-2 py-1 focus:outline-none focus:border-teal-500 cursor-pointer",
@@ -525,6 +550,7 @@ pub fn Timeline(
                         KeyframeMarkers {
                             keyframes: keyframes.clone(),
                             duration: effective_duration,
+                            order: if shows_order { pieces.clone() } else { Vec::new() },
                             on_seek: on_seek,
                             entry_mode: entry_mode.clone(),
                             active_segment: segments.iter().find(|s| active_segment_id.as_deref() == Some(&s.id)).cloned().or_else(|| segments.first().cloned()),
@@ -630,12 +656,93 @@ pub fn Timeline(
     }
 }
 
+fn timeline_pieces(segments: &[Segment], duration: f64) -> Vec<TimelineClipPosition> {
+    let mut by_time: Vec<&Segment> = segments.iter().collect();
+    by_time.sort_by(|a, b| a.start.total_cmp(&b.start));
+    let mut empty_parts = Vec::new();
+    let mut covered = 0.0f64;
+    for seg in &by_time {
+        empty_parts.push((covered, seg.start));
+        covered = covered.max(seg.end);
+    }
+    empty_parts.push((covered, duration));
+
+    let mut pieces = Vec::new();
+    let mut place = 0.0;
+    let mut add = |id: &str, start: f64, end: f64, index: usize| {
+        if end - start < 0.005 && id.is_empty() {
+            return;
+        }
+        let length = (end - start).max(0.0);
+        pieces.push(TimelineClipPosition {
+            segment_id: id.to_string(),
+            index,
+            timeline_start: place,
+            timeline_end: place + length,
+            duration: length,
+            source_start: start,
+            source_end: end,
+        });
+        place += length;
+    };
+    for (n, (start, end)) in empty_parts.iter().enumerate() {
+        add("", *start, *end, n);
+        if let Some(seg) = segments.get(n) {
+            add(&seg.id, seg.start, seg.end, n);
+        }
+    }
+    if place > duration && place > 0.0 {
+        for p in &mut pieces {
+            p.timeline_start *= duration / place;
+            p.timeline_end *= duration / place;
+        }
+    }
+    pieces
+}
+
+fn holds(p: &TimelineClipPosition, time: f64) -> bool {
+    time >= p.source_start - 0.001 && time < p.source_end - 0.001
+}
+
+fn place_in_clip(p: &TimelineClipPosition, time: f64) -> f64 {
+    let share = (time - p.source_start) / p.duration.max(0.001);
+    p.timeline_start + share.clamp(0.0, 1.0) * (p.timeline_end - p.timeline_start)
+}
+
+fn place_on_timeline(positions: &[TimelineClipPosition], active: Option<&str>, time: f64) -> f64 {
+    let distance = |p: &TimelineClipPosition| (p.source_start - time).max(time - p.source_end).max(0.0);
+    positions
+        .iter()
+        .find(|p| Some(p.segment_id.as_str()) == active && holds(p, time))
+        .or_else(|| positions.iter().find(|p| holds(p, time)))
+        .or_else(|| positions.iter().min_by(|a, b| distance(a).total_cmp(&distance(b))))
+        .map_or(time, |p| place_in_clip(p, time))
+}
+
+fn order_list(positions: &[TimelineClipPosition]) -> String {
+    let clips: Vec<_> = positions
+        .iter()
+        .filter(|p| p.duration > 0.0)
+        .map(|p| {
+            serde_json::json!({
+                "id": p.segment_id,
+                "start": p.source_start,
+                "end": p.source_end,
+                "from": p.timeline_start,
+                "width": p.timeline_end - p.timeline_start,
+            })
+        })
+        .collect();
+    serde_json::Value::Array(clips).to_string()
+}
+
 const MOST_MARKERS: usize = 8000;
 
 #[component]
 fn KeyframeMarkers(
     keyframes: Vec<f64>,
     duration: f64,
+    order: Vec<TimelineClipPosition>,
     on_seek: EventHandler<f64>,
     entry_mode: String,
     active_segment: Option<Segment>,
@@ -652,7 +759,12 @@ fn KeyframeMarkers(
             style: "z-index: 35;",
             for (idx, &kf_time) in keyframes.iter().enumerate().step_by(keyframes.len() / MOST_MARKERS + 1) {
                 {
-                    let pct = (kf_time / duration) * 100.0;
+                    let place = if order.is_empty() {
+                        kf_time
+                    } else {
+                        order.iter().find(|p| holds(p, kf_time)).map_or(-1.0, |p| place_in_clip(p, kf_time))
+                    };
+                    let pct = (place / duration) * 100.0;
                     if pct >= 0.0 && pct <= 100.0 {
                         let tooltip = if is_keyframe_mode {
                             format!("Keyframe #{}: {} (Click to snap In/Out marker)", idx, format_timecode(kf_time, true))
@@ -785,5 +897,48 @@ fn AudioWaveform(waveform_url: Option<String>, loading: bool) -> Element {
                 "No waveform available"
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn clips() -> Vec<Segment> {
+        [("c", 18.0, 25.0), ("a", 0.0, 5.0), ("b", 7.0, 15.0)]
+            .iter()
+            .map(|(id, from, to)| Segment::new(id, id, *from, *to, "#fff"))
+            .collect()
+    }
+
+    #[test]
+    fn moved_clips_leave_the_empty_parts_alone() {
+        let clips = clips();
+        assert!(is_clip_order_changed(&clips));
+        let pieces = timeline_pieces(&clips, 30.0);
+        let spans: Vec<_> =
+            pieces.iter().map(|p| (p.segment_id.as_str(), p.timeline_start, p.timeline_end, p.source_start)).collect();
+        assert_eq!(
+            spans,
+            [
+                ("c", 0.0, 7.0, 18.0),
+                ("", 7.0, 9.0, 5.0),
+                ("a", 9.0, 14.0, 0.0),
+                ("", 14.0, 17.0, 15.0),
+                ("b", 17.0, 25.0, 7.0),
+                ("", 25.0, 30.0, 25.0),
+            ]
+        );
+        assert_eq!(place_on_timeline(&pieces, None, 20.0), 2.0);
+        assert_eq!(place_on_timeline(&pieces, None, 1.0), 10.0);
+        assert_eq!(place_on_timeline(&pieces, None, 6.0), 8.0);
+    }
+
+    #[test]
+    fn repeated_clips_still_fit() {
+        let mut clips = clips();
+        clips.push(Segment::new("d", "d", 0.0, 25.0, "#fff"));
+        let pieces = timeline_pieces(&clips, 30.0);
+        assert!((pieces.last().unwrap().timeline_end - 30.0).abs() < 0.001);
     }
 }

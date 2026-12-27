@@ -1059,8 +1059,6 @@ pub fn MultiplexerModal(
                     div { class: "flex items-center gap-2 shrink-0",
                         if working {
                             button { r#type: "button", onclick: move |_| stop_scan(&cancelled, &child_pid), class: "{quiet_button}", "Cancel" }
-                        } else {
-                            button { r#type: "button", onclick: move |_| on_close.call(()), class: "{quiet_button}", "Close" }
                         }
                         if let Some(saved) = saved_path.read().clone() {
                             button { r#type: "button", onclick: move |_| crate::state::show_item_in_folder(&saved), class: "{quiet_button}", "Open Folder" }
