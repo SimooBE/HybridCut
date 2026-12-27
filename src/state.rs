@@ -172,6 +172,62 @@ pub struct Segment {
     pub audio_muted: bool,
     #[serde(default = "normal_speed")]
     pub speed: f64,
+    #[serde(default)]
+    pub zoom: Option<ClipZoom>,
+}
+
+pub const MOST_ZOOM: f64 = 10.0;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ClipZoom {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Default for ClipZoom {
+    fn default() -> Self {
+        Self { x: 0.0, y: 0.0, width: 1.0, height: 1.0 }
+    }
+}
+
+impl ClipZoom {
+    pub fn checked(self) -> Self {
+        let fixed = |v: f64, low: f64, high: f64| if v.is_finite() { v.clamp(low, high) } else { low };
+        let width = fixed(self.width, 1.0 / MOST_ZOOM, 1.0);
+        let height = fixed(self.height, 1.0 / MOST_ZOOM, 1.0);
+        Self { x: fixed(self.x, 0.0, 1.0 - width), y: fixed(self.y, 0.0, 1.0 - height), width, height }
+    }
+
+    pub fn scale(self) -> f64 {
+        1.0 / self.width.max(self.height)
+    }
+
+    pub fn to_scale(self, scale: f64) -> Self {
+        let size = 1.0 / scale;
+        Self {
+            x: self.x + (self.width - size) / 2.0,
+            y: self.y + (self.height - size) / 2.0,
+            width: size,
+            height: size,
+        }
+        .checked()
+    }
+
+    pub fn shown(self) -> Self {
+        let area = self.checked();
+        area.to_scale(area.scale())
+    }
+
+    pub fn is_on(self) -> bool {
+        self.scale() > 1.0005
+    }
+
+    pub fn percent(self) -> String {
+        format!("{:.0}", self.scale() * 100.0)
+    }
 }
 
 pub const SLOWEST_CLIP: f64 = 0.1;
@@ -197,6 +253,7 @@ impl Segment {
             loop_end: None,
             audio_muted: false,
             speed: 1.0,
+            zoom: None,
         }
     }
 
@@ -211,6 +268,10 @@ impl Segment {
 
     pub fn has_speed(&self) -> bool {
         (self.rate() - 1.0).abs() > 0.0005
+    }
+
+    pub fn zoomed(&self) -> Option<ClipZoom> {
+        self.zoom.map(ClipZoom::checked).filter(|z| z.is_on())
     }
 
     pub fn output_duration(&self) -> f64 {

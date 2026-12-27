@@ -445,7 +445,7 @@
         },
 
         ensureCanvas() {
-            const orientContainer = document.getElementById('hybridcut-video-orient');
+            const orientContainer = document.getElementById('hybridcut-zoom-layer');
             let canvas = document.getElementById('hybridcut-color-canvas');
             if (!canvas && orientContainer) {
                 canvas = document.createElement('canvas');
@@ -503,7 +503,7 @@
         },
 
         getRenderedVideoRect(videoEl) {
-            const box = videoEl.getBoundingClientRect();
+            const box = (document.getElementById('hybridcut-zoom-frame') || videoEl).getBoundingClientRect();
             const fc = document.getElementById('hybridcut-freeze-canvas');
             const fcVisible = Boolean(fc && fc.style.display === 'block' && fc.width > 0 && fc.height > 0);
             const vw = videoEl.videoWidth || (fcVisible ? fc.width : 16);

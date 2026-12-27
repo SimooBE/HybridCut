@@ -88,6 +88,11 @@ pub fn Timeline(
     let shows_order = is_reordered && *timeline_view.read() == "timeline";
     let playhead_place =
         if shows_order { place_on_timeline(&pieces, active_segment_id.as_deref(), peek_time) } else { peek_time };
+    let active_range = segments
+        .iter()
+        .find(|s| Some(s.id.as_str()) == active_segment_id.as_deref())
+        .map(|s| (s.start, s.end));
+    let playhead_place = playhead_place + rest_of_last_frame(active_range, peek_time, effective_fps);
     let playhead_pct = ((playhead_place / effective_duration) * 100.0).clamp(0.0, 100.0);
     let order_js = if is_reordered { order_list(&pieces) } else { "[]".to_string() };
     let last_js_time = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(-1.0f64)));
@@ -132,6 +137,13 @@ pub fn Timeline(
             id_val
         );
         let _ = dioxus::document::eval(&sync_js);
+    }));
+
+    use_effect(use_reactive((&active_range, &effective_fps), move |(range, _fps)| {
+        let range = range.map_or("null".to_string(), |(start, end)| format!("[{start:.5}, {end:.5}]"));
+        let _ = dioxus::document::eval(&format!(
+            "if (window.__hybridcutTimeline) window.__hybridcutTimeline.setActiveRange({range});"
+        ));
     }));
 
     use_effect(use_reactive((&order_js, &shows_order), move |(order, mapped)| {
@@ -709,6 +721,14 @@ fn place_in_clip(p: &TimelineClipPosition, time: f64) -> f64 {
     p.timeline_start + share.clamp(0.0, 1.0) * (p.timeline_end - p.timeline_start)
 }
 
+fn rest_of_last_frame(range: Option<(f64, f64)>, time: f64, fps: f64) -> f64 {
+    let frame = 1.0 / fps.max(1.0);
+    match range {
+        Some((start, end)) if end - start > frame * 1.5 && (end - frame - time).abs() < frame / 2.0 => end - time,
+        _ => 0.0,
+    }
+}
+
 fn place_on_timeline(positions: &[TimelineClipPosition], active: Option<&str>, time: f64) -> f64 {
     let distance = |p: &TimelineClipPosition| (p.source_start - time).max(time - p.source_end).max(0.0);
     positions
@@ -932,6 +952,15 @@ mod tests {
         assert_eq!(place_on_timeline(&pieces, None, 20.0), 2.0);
         assert_eq!(place_on_timeline(&pieces, None, 1.0), 10.0);
         assert_eq!(place_on_timeline(&pieces, None, 6.0), 8.0);
+    }
+
+    #[test]
+    fn the_playhead_touches_the_out_point() {
+        let clip = Some((1.0, 3.0));
+        assert!((rest_of_last_frame(clip, 2.96, 25.0) - 0.04).abs() < 1e-9);
+        assert_eq!(rest_of_last_frame(clip, 2.92, 25.0), 0.0);
+        assert_eq!(rest_of_last_frame(clip, 3.0, 25.0), 0.0);
+        assert_eq!(rest_of_last_frame(Some((1.0, 1.04)), 1.0, 25.0), 0.0);
     }
 
     #[test]

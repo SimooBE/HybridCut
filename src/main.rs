@@ -163,6 +163,7 @@ fn main() {
     };
     let timeline_js = include_str!("../assets/timeline.js");
     let crop_js = include_str!("../assets/crop_overlay.js");
+    let zoom_js = include_str!("../assets/zoom.js");
     let color_js = include_str!("../assets/color_grading.js");
     let context_menu_js = include_str!("../assets/context_menu.js");
     let shortcuts_js = include_str!("../assets/shortcuts.js");
@@ -187,6 +188,7 @@ fn main() {
 <script>document.documentElement.classList.add('{}');</script>
 <script>{}</script>
 <script>if (window.__applyAccentColor) window.__applyAccentColor({:?});</script>
+<script>{}</script>
 <script>{}</script>
 <script>{}</script>
 <script>{}</script>
@@ -267,7 +269,7 @@ html.light #hybridcut-color-deck {{
     border-color: #aeb3bc !important;
 }}
 </style>"#,
-            initial_color_scheme, server_port, initial_theme_class, timeline_js, initial_accent, crop_js, color_js, context_menu_js, shortcuts_js, css
+            initial_color_scheme, server_port, initial_theme_class, timeline_js, initial_accent, crop_js, zoom_js, color_js, context_menu_js, shortcuts_js, css
         ));
 
     dioxus::LaunchBuilder::desktop()

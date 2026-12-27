@@ -222,6 +222,9 @@ pub fn reencode_reasons_for(
     if !speeds.is_empty() && settings.multi_cut_mode != "chapters" {
         reencode_reasons.push(if speeds.len() == 1 { format!("Speed ({})", speeds[0]) } else { "Speed".to_string() });
     }
+    if segments.iter().any(|s| s.zoomed().is_some()) && settings.multi_cut_mode != "chapters" {
+        reencode_reasons.push("Zoom".to_string());
+    }
     if settings.flip != "none" && !settings.flip.is_empty() {
         let flip_label = if settings.flip == "horizontal" || settings.flip == "hflip" {
             "Horizontal"

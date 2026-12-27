@@ -1139,6 +1139,21 @@
             if (!this.isDragging && !this.isScrubbing) this.updateUiPlayhead(this.currentTime);
         },
 
+        setActiveRange(range) {
+            this._activeRange = range;
+            if (!this.isDragging && !this.isScrubbing) this.updateUiPlayhead(this.currentTime);
+        },
+
+        _playheadPlace(t) {
+            const place = this._toTrack(t);
+            const range = this._activeRange;
+            const video = document.getElementById('hybridcut-video');
+            if (!range || this.isDragging || this.isScrubbing || (video && !video.paused)) return place;
+            const frame = 1 / this.getFps();
+            const isOut = range[1] - range[0] > frame * 1.5 && Math.abs(range[1] - frame - t) < frame / 2;
+            return isOut ? place + range[1] - t : place;
+        },
+
         _orderAt(t) {
             const holds = (c) => c && t >= c.start - 0.001 && t < c.end - 0.001;
             if (holds(this._order[this._orderIndex])) return this._orderIndex;
@@ -2330,7 +2345,7 @@
 
             this.currentTime = time;
             const dur = this.getDuration();
-            const pct = dur > 0 ? Math.max(0, Math.min(100, (this._toTrack(time) / dur) * 100)) : 0;
+            const pct = dur > 0 ? Math.max(0, Math.min(100, (this._playheadPlace(time) / dur) * 100)) : 0;
 
             const playhead = document.getElementById('timeline-playhead');
             if (playhead) {

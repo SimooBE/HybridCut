@@ -350,6 +350,29 @@ pub fn free_output_path(dir: &str, name: &str, ext: &str) -> PathBuf {
     first
 }
 
+fn frame_size(metadata: &VideoMetadata) -> (f64, f64) {
+    let width = if metadata.width > 0 { metadata.width as f64 } else { 1920.0 };
+    let height = if metadata.height > 0 { metadata.height as f64 } else { 1080.0 };
+    if metadata.rotation.rem_euclid(180) == 90 { (height, width) } else { (width, height) }
+}
+
+fn zoom_filter(zoom: crate::state::ClipZoom, metadata: &VideoMetadata) -> String {
+    let (width, height) = frame_size(metadata);
+    let area = zoom.shown();
+    let even = |v: f64| (v / 2.0).round().max(1.0) * 2.0;
+    let area_w = even(width * area.width).min(width);
+    let area_h = even(height * area.height).min(height);
+    let x = even(width * area.x + 2.0) - 2.0;
+    let y = even(height * area.y + 2.0) - 2.0;
+    format!(
+        "crop={area_w}:{area_h}:{}:{},scale={width}:{height}:flags=lanczos,setsar=sar*{}/{}:max=1000",
+        x.min(width - area_w).max(0.0),
+        y.min(height - area_h).max(0.0),
+        width * area_h,
+        height * area_w
+    )
+}
+
 pub fn frame_filters(settings: &crate::state::ExportSettings, metadata: &VideoMetadata) -> Vec<String> {
     let mut filters: Vec<String> = Vec::new();
     let has_crop = settings.aspect_ratio_crop != "original"
@@ -369,8 +392,7 @@ pub fn frame_filters(settings: &crate::state::ExportSettings, metadata: &VideoMe
         filters.push("vflip".to_string());
     }
     if has_crop {
-        let src_w = if metadata.width > 0 { metadata.width as f64 } else { 1920.0 };
-        let src_h = if metadata.height > 0 { metadata.height as f64 } else { 1080.0 };
+        let (src_w, src_h) = frame_size(metadata);
         let sideways = settings.rotate_deg.rem_euclid(180) == 90;
         let (src_w, src_h) = if sideways { (src_h, src_w) } else { (src_w, src_h) };
         if settings.aspect_ratio_crop == "custom" && settings.custom_crop.is_some() {
@@ -3072,8 +3094,7 @@ where
     if find_black_borders(&mut settings, source_file, metadata) {
         settings.mode = "accurate".to_string();
     }
-    let any_speed = segments.iter().any(|s| s.has_speed());
-    if any_speed {
+    if segments.iter().any(|s| s.has_speed() || s.zoomed().is_some()) {
         settings.mode = "accurate".to_string();
     }
 
@@ -3215,7 +3236,8 @@ where
                            cur_offset: f64,
                            target_path: &str,
                            seg_muted: bool,
-                           speed: f64|
+                           speed: f64,
+                           zoom: Option<crate::state::ClipZoom>|
      -> Result<(), String> {
         let seg_duration = (end - start).max(0.001);
         let changed_speed = (speed - 1.0).abs() > 0.0005;
@@ -3518,6 +3540,7 @@ where
             } else if start < 10.0 && shown_frame_time(source_file, start).is_some_and(|first| first > start + 0.001) {
                 vf_filters.push(format!("settb=AVTB,trim=end={:.6}", fine_offset + seg_duration - 0.0005));
             }
+            vf_filters.extend(zoom.map(|z| zoom_filter(z, metadata)));
             vf_filters.extend(frame_filters(&settings, metadata));
             if !has_crop
                 && ((metadata.width > 0 && metadata.width % 2 != 0)
@@ -4227,7 +4250,7 @@ where
     let loop_fps = if metadata.fps > 0.0 { metadata.fps } else { 30.0 };
     let cut_clip = |seg: &crate::state::Segment, offset: f64, target: &str| -> Result<(), String> {
         match clip_loop(seg, loop_fps) {
-            None => run_cut_segment(seg.start, seg.end, offset, target, seg.audio_muted, seg.rate()),
+            None => run_cut_segment(seg.start, seg.end, offset, target, seg.audio_muted, seg.rate(), seg.zoomed()),
             Some((loop_end, total)) => {
                 let base_path = temp_dir.join(format!(
                     "hybridcut_loopbase_{}_{}.{}",
@@ -4236,7 +4259,7 @@ where
                     if matches!(ext.to_ascii_lowercase().as_str(), "ts" | "mts" | "m2ts") { "mkv" } else { ext }
                 ));
                 let base_str = base_path.to_string_lossy().to_string();
-                let result = run_cut_segment(seg.start, loop_end, offset, &base_str, seg.audio_muted, seg.rate()).and_then(|_| {
+                let result = run_cut_segment(seg.start, loop_end, offset, &base_str, seg.audio_muted, seg.rate(), seg.zoomed()).and_then(|_| {
                     loop_file_to(
                         &ffmpeg_bin,
                         &base_str,
@@ -4439,6 +4462,47 @@ mod tests {
         assert_eq!(frame_rate_text(29.97), "30000/1001");
         assert_eq!(frame_rate_text(23.976), "24000/1001");
         assert_eq!(frame_rate_text(25.0), "25");
+    }
+
+    #[test]
+    fn zoom_shows_only_the_chosen_area() {
+        let mut meta = VideoMetadata { width: 1920, height: 1080, ..Default::default() };
+        let zoom = crate::state::ClipZoom { x: 1.0, y: 0.0, width: 2.0 / 3.0, height: 2.0 / 3.0 };
+        assert_eq!(
+            zoom_filter(zoom, &meta),
+            "crop=1280:720:640:0,scale=1920:1080:flags=lanczos,setsar=sar*1382400/1382400:max=1000"
+        );
+        meta.rotation = -90;
+        assert!(zoom_filter(zoom, &meta).starts_with("crop=720:1280:360:0,scale=1080:1920:"));
+        meta.rotation = 0;
+        let square = crate::state::ClipZoom { x: 0.0, y: 0.0, width: 0.28125, height: 0.5 };
+        assert_eq!(
+            zoom_filter(square, &meta),
+            "crop=960:540:0:0,scale=1920:1080:flags=lanczos,setsar=sar*1036800/1036800:max=1000"
+        );
+        let wider = crate::state::ClipZoom { x: 0.75, y: 0.75, width: 0.25, height: 0.25 }.to_scale(2.0);
+        assert_eq!((wider.x, wider.y), (0.5, 0.5));
+    }
+
+    #[test]
+    fn a_zoomed_clip_joins_the_others() {
+        let test_video = get_or_create_test_video();
+        let source = test_video.to_string_lossy().to_string();
+        let meta = crate::components::modals::batch_modal::probe_metadata(&source).unwrap();
+        let mut settings = ExportSettings::default();
+        settings.mode = "smart".to_string();
+        settings.multi_cut_mode = "merge".to_string();
+        settings.output_dir = std::env::temp_dir().to_string_lossy().to_string();
+        settings.save_in_source_dir = false;
+        settings.output_filename_pattern = format!("test_zoom_{}", std::process::id());
+        let first = Segment::new("seg-1", "Clip 1", 1.0, 3.0, "#14b8a6");
+        let mut second = Segment::new("seg-2", "Clip 2", 4.0, 6.0, "#14b8a6");
+        second.zoom = Some(crate::state::ClipZoom { x: 0.1, y: 0.2, width: 0.3, height: 0.7 });
+        let created = execute_cut_job(&settings, &source, &[first, second], &meta, |_| {}).unwrap();
+        let joined = crate::components::modals::batch_modal::probe_metadata(&created[0]).unwrap();
+        let _ = std::fs::remove_file(&created[0]);
+        assert_eq!((created.len(), joined.width, joined.height), (1, meta.width, meta.height));
+        assert!((joined.duration - 4.0).abs() < 0.1, "the file is {} seconds long", joined.duration);
     }
 
     #[test]

@@ -369,6 +369,7 @@ mod tests {
                 loop_end: None,
                 audio_muted: false,
                 speed: 1.0,
+                zoom: None,
             }],
             metadata: None,
             status: status.to_string(),

@@ -1232,6 +1232,7 @@ fn create_cut_job_from_state(
             loop_end: None,
             audio_muted: false,
             speed: 1.0,
+            zoom: None,
         }]
     } else {
         segs.to_vec()
@@ -2759,6 +2760,7 @@ pub fn App() -> Element {
                 &part2_color,
             );
             part2.speed = target.speed;
+            part2.zoom = target.zoom;
             part2.audio_muted = target.audio_muted;
 
             let mut next_segs = cur_segs;
@@ -3327,6 +3329,20 @@ pub fn App() -> Element {
         record_history_fn(segments, history_past, history_future);
         for s in segs.iter_mut().filter(|s| wanted(s)) {
             s.speed = speed;
+        }
+        segments.set(segs);
+        is_dirty.set(true);
+    };
+
+    let on_set_zoom = move |(ids, zoom): (Vec<String>, Option<crate::state::ClipZoom>)| {
+        let mut segs = segments.read().clone();
+        let wanted = |s: &Segment| ids.contains(&s.id);
+        if !segs.iter().any(|s| wanted(s) && s.zoom != zoom) {
+            return;
+        }
+        record_history_fn(segments, history_past, history_future);
+        for s in segs.iter_mut().filter(|s| wanted(s)) {
+            s.zoom = zoom;
         }
         segments.set(segs);
         is_dirty.set(true);
@@ -4648,6 +4664,7 @@ pub fn App() -> Element {
                         on_update_color: on_update_color,
                         on_toggle_audio_muted: on_toggle_audio_muted,
                         on_set_speed: on_set_speed,
+                        on_set_zoom: on_set_zoom,
                         on_extend_segment: on_extend_segment,
                         on_play_segment: on_play_segment,
                         on_open_export: move |_| active_modal.set(ModalType::Export),
@@ -4711,6 +4728,11 @@ pub fn App() -> Element {
                                     .filter(|s| s.has_speed())
                                     .map(|s| (s.start, s.end, s.rate()))
                                     .collect::<Vec<(f64, f64, f64)>>(),
+                                clip_zooms: segments
+                                    .read()
+                                    .iter()
+                                    .filter_map(|s| s.zoomed().map(|z| (s.id.clone(), s.start, s.end, z)))
+                                    .collect::<Vec<_>>(),
                                 cut_ranges: segments
                                     .read()
                                     .iter()

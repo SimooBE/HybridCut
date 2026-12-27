@@ -53,6 +53,9 @@ fn CutCard(
     on_toggle_audio_muted: EventHandler<String>,
     on_set_speed: EventHandler<(Option<String>, f64)>,
     mut speed_segment_id: Signal<Option<String>>,
+    on_set_zoom: EventHandler<(Vec<String>, Option<crate::state::ClipZoom>)>,
+    mut zoom_segment_id: Signal<Option<String>>,
+    zoom_targets: Vec<crate::components::clip_zoom::OtherClip>,
     on_extend_segment: EventHandler<(String, f64)>,
     on_toggle_extending: EventHandler<String>,
 ) -> Element {
@@ -60,6 +63,8 @@ fn CutCard(
     let _ = &timeline_pos;
     let duration = seg.output_duration();
     let is_speed_open = speed_segment_id.read().as_deref() == Some(&seg_id);
+    let is_zoom_open = zoom_segment_id.read().as_deref() == Some(&seg_id);
+    let zoomed = seg.zoomed();
     let clip_frames = if duration > 0.0 {
         ((duration * safe_fps).round() as i64).max(1)
     } else {
@@ -149,6 +154,7 @@ fn CutCard(
                         div {
                             class: "cursor-grab active:cursor-grabbing text-zinc-500 hover:text-zinc-300 p-0.5 -ml-1 shrink-0",
                             title: "Drag onto another clip to swap them",
+                            ondoubleclick: move |e: MouseEvent| e.stop_propagation(),
                             onmousedown: move |e: MouseEvent| {
                                 e.prevent_default();
                                 e.stop_propagation();
@@ -178,7 +184,9 @@ fn CutCard(
                         }
                     }
 
-                    div { class: "relative shrink-0 flex items-center",
+                    div {
+                        class: "relative shrink-0 flex items-center",
+                        ondoubleclick: move |e: MouseEvent| e.stop_propagation(),
                         if is_color_picker_open {
                             div {
                                 class: "fixed inset-0 z-50 bg-transparent",
@@ -272,7 +280,9 @@ fn CutCard(
                     }
                 }
 
-                div { class: "flex items-center gap-0.5 shrink-0",
+                div {
+                    class: "flex items-center gap-0.5 shrink-0",
+                    ondoubleclick: move |e: MouseEvent| e.stop_propagation(),
                     if can_drag {
                         button {
                             r#type: "button",
@@ -329,7 +339,6 @@ fn CutCard(
                                 on_toggle_extending.call(s_id.clone());
                             }
                         },
-                        ondoubleclick: move |e: MouseEvent| e.stop_propagation(),
                         svg {
                             class: "w-4 h-4",
                             view_box: "0 0 24 24",
@@ -355,7 +364,6 @@ fn CutCard(
                                 on_seek.call(clip_start);
                             }
                         },
-                        ondoubleclick: move |e: MouseEvent| e.stop_propagation(),
                         svg {
                             class: "w-4 h-4",
                             view_box: "0 0 24 24",
@@ -382,7 +390,6 @@ fn CutCard(
                                 on_toggle_audio_muted.call(s_id.clone());
                             }
                         },
-                        ondoubleclick: move |e: MouseEvent| e.stop_propagation(),
                         if seg.audio_muted {
                             svg {
                                 class: "w-4 h-4",
@@ -423,7 +430,6 @@ fn CutCard(
                                 speed_segment_id.set(if is_speed_open { None } else { Some(s_id.clone()) });
                             }
                         },
-                        ondoubleclick: move |e: MouseEvent| e.stop_propagation(),
                         if seg.has_speed() {
                             span { class: "block text-[11px] font-bold tabular-nums", "{crate::state::speed_text(seg.rate())}x" }
                         } else {
@@ -439,6 +445,34 @@ fn CutCard(
                         }
                     }
 
+                    button {
+                        r#type: "button",
+                        title: if let Some(z) = zoomed { "Zoom ({z.percent()}%)" } else { "Zoom" },
+                        class: if zoomed.is_some() || is_zoom_open {
+                            "p-0.5 rounded transition cursor-pointer text-teal-400 hover:bg-zinc-800"
+                        } else {
+                            "p-0.5 rounded transition cursor-pointer text-zinc-500 hover:text-zinc-300 hover:bg-zinc-800"
+                        },
+                        onclick: {
+                            let s_id = seg_id.clone();
+                            move |e: MouseEvent| {
+                                e.stop_propagation();
+                                zoom_segment_id.set(if is_zoom_open { None } else { Some(s_id.clone()) });
+                            }
+                        },
+                        svg {
+                            class: "w-4 h-4",
+                            view_box: "0 0 24 24",
+                            fill: "none",
+                            stroke: "currentColor",
+                            stroke_width: "2",
+                            circle { cx: "11", cy: "11", r: "7" }
+                            line { x1: "21", y1: "21", x2: "16", y2: "16" }
+                            line { x1: "11", y1: "8", x2: "11", y2: "14" }
+                            line { x1: "8", y1: "11", x2: "14", y2: "11" }
+                        }
+                    }
+
                     if can_delete {
                         button {
                             r#type: "button",
@@ -451,7 +485,6 @@ fn CutCard(
                                     on_delete_segment.call(s_id.clone());
                                 }
                             },
-                            ondoubleclick: move |e: MouseEvent| e.stop_propagation(),
                             svg {
                                 class: "w-4 h-4",
                                 view_box: "0 0 24 24",
@@ -489,6 +522,24 @@ fn CutCard(
                         }
                     },
                     on_close: move |_| speed_segment_id.set(None),
+                }
+            }
+
+            if is_zoom_open {
+                crate::components::clip_zoom::ClipZoomBox {
+                    seg: seg.clone(),
+                    other_clips: zoom_targets.clone(),
+                    on_apply: move |change| on_set_zoom.call(change),
+                    on_show_clip: {
+                        let s_id = seg_id.clone();
+                        move |is_elsewhere: bool| {
+                            on_select_segment.call(s_id.clone());
+                            if is_elsewhere {
+                                on_seek.call(clip_start);
+                            }
+                        }
+                    },
+                    on_close: move |_| zoom_segment_id.set(None),
                 }
             }
 
@@ -665,6 +716,8 @@ pub fn CutList(
     #[props(default)]
     on_set_speed: EventHandler<(Option<String>, f64)>,
     #[props(default)]
+    on_set_zoom: EventHandler<(Vec<String>, Option<crate::state::ClipZoom>)>,
+    #[props(default)]
     on_extend_segment: EventHandler<(String, f64)>,
     #[props(default)]
     on_play_segment: EventHandler<String>,
@@ -683,6 +736,7 @@ pub fn CutList(
     let mut is_paste_modal_open = use_signal(|| false);
     let mut color_picker_segment_id = use_signal(|| Option::<String>::None);
     let speed_segment_id = use_signal(|| Option::<String>::None);
+    let zoom_segment_id = use_signal(|| Option::<String>::None);
     let mut extension_segment_id = use_signal(|| Option::<String>::None);
     let mut extension_amount = use_signal(|| "5".to_string());
     let mut extension_unit = use_signal(|| "seconds".to_string());
@@ -862,6 +916,21 @@ pub fn CutList(
                                 on_toggle_audio_muted: on_toggle_audio_muted,
                                 on_set_speed: on_set_speed,
                                 speed_segment_id: speed_segment_id,
+                                on_set_zoom: on_set_zoom,
+                                zoom_segment_id: zoom_segment_id,
+                                zoom_targets: if zoom_segment_id.read().as_deref() == Some(seg.id.as_str()) {
+                                    segments
+                                        .iter()
+                                        .filter(|s| s.id != seg.id)
+                                        .map(|s| crate::components::clip_zoom::OtherClip {
+                                            id: s.id.clone(),
+                                            name: s.name.clone(),
+                                            color: s.color.clone(),
+                                        })
+                                        .collect()
+                                } else {
+                                    Vec::new()
+                                },
                                 on_extend_segment: on_extend_segment,
                                 on_toggle_extending: move |id: String| {
                                     let cur = extension_segment_id.read().clone();

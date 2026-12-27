@@ -92,6 +92,20 @@ Switch on **Apply to all clips** to give every clip the same speed.
 > [!NOTE]
 > A clip with another speed needs [Full re-encode](export-modes.md#full-re-encode). HybridCut chooses it for you.
 
+## Zoom in on a part of the picture
+
+1. Click the zoom icon on the clip, the magnifier next to the speed icon.
+2. Move the slider, or scroll on the video, to zoom in.
+3. Drag the video until you see the part you want.
+4. Under **Same zoom for**, tick any other clips that should get the same zoom, and click **OK**.
+
+What you see in the player is what you get. Clips you did not tick stay as they are, and the exported video keeps its full size. To undo it, open Zoom again and click **Remove zoom**.
+
+To zoom in on one moment only, make that moment its own clip first.
+
+> [!NOTE]
+> Zooming enlarges the pixels, so a strong zoom looks softer. It needs [Full re-encode](export-modes.md#full-re-encode) for all clips you export together. HybridCut chooses it for you.
+
 ## Add clips from a list of times
 
 Do you have the times in a note or a spreadsheet? Copy them, click the clipboard icon at the top of the Clips list, and choose how they are written. Put one clip on each line, first the start and then the end:

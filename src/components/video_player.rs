@@ -45,6 +45,8 @@ pub fn VideoPlayer(
     #[props(default)]
     clip_speeds: Vec<(f64, f64, f64)>,
     #[props(default)]
+    clip_zooms: Vec<(String, f64, f64, crate::state::ClipZoom)>,
+    #[props(default)]
     cut_ranges: Vec<(f64, f64)>,
     #[props(default)]
     on_change_audio_track: EventHandler<usize>,
@@ -503,6 +505,17 @@ pub fn VideoPlayer(
         ));
     }));
 
+    use_effect(use_reactive((&clip_zooms, &metadata), move |(zooms, _meta)| {
+        let list: Vec<_> = zooms
+            .iter()
+            .map(|(id, start, end, z)| serde_json::json!({ "id": id, "start": start, "end": end, "area": z }))
+            .collect();
+        let _ = dioxus::document::eval(&format!(
+            "if (window.__hybridcutZoom) window.__hybridcutZoom.setClips({});",
+            serde_json::Value::Array(list)
+        ));
+    }));
+
     use_effect(use_reactive((&volume, &is_muted, &playback_rate, &metadata), move |(vol, muted, rate, _meta)| {
         let js = format!(
             r#"var v = document.getElementById('hybridcut-video');
@@ -712,98 +725,106 @@ pub fn VideoPlayer(
                         div {
                             id: "hybridcut-video-orient",
                             style: "{orientation_style}",
-                            video {
-                                key: "{stream_url}",
-                                id: "hybridcut-video",
-                                crossorigin: "anonymous",
-                                class: "relative z-10 w-full h-full object-contain cursor-pointer select-none block pointer-events-auto",
-                                src: "{stream_url}",
-                                "data-file-path": "{data_file_path}",
-                                "data-has-video": "{data_has_video}",
-                                "data-has-audio": "{data_has_audio}",
-                                "data-audio-codec": "{data_audio_codec}",
-                                "data-audio-sidecar": "{data_audio_sidecar}",
-                                "data-audio-track": "{audio_track_n}",
-                                "data-scrub-frames": "{data_scrub_frames}",
-                                muted: data_audio_sidecar == "1",
-                                "data-port": "{server_port}",
-                                playsinline: true,
-                                autoplay: false,
-                                preload: "auto",
-                                controls: false,
-                                onplay: move |_| {
-                                    let _ = dioxus::document::eval("if (window.__sendTimelinePlayback) window.__sendTimelinePlayback(true);");
-                                },
-                                onpause: move |_| {
-                                    let _ = dioxus::document::eval(r#"
-                                        var v = document.getElementById('hybridcut-video');
-                                        if (v && (v._shouldAutoPlay || v._pausedForScrub || !v.paused)) {
-                                        } else if (window.__sendTimelinePlayback) {
-                                            window.__sendTimelinePlayback(false);
-                                        }
-                                    "#);
-                                },
-                                onended: move |_| {
-                                    let _ = dioxus::document::eval(r#"
-                                        var v = document.getElementById('hybridcut-video');
-                                        if (v && (v._shouldAutoPlay || v._timelineBound)) {
-                                        } else {
-                                            if (window.__hybridcutTimeline) {
-                                                window.__hybridcutTimeline.activePlaySegment = null;
-                                            }
-                                            if (window.__sendTimelinePlayback) {
-                                                window.__sendTimelinePlayback(false);
-                                            }
-                                        }
-                                    "#);
-                                },
-                                onloadeddata: move |_| {
-                                    let js = r#"
-                                        var v = document.getElementById('hybridcut-video');
-                                        if (!v || !v.seeking) {
-                                            if (window.__hybridcutTimeline && window.__hybridcutTimeline.hideInitialPoster) {
-                                                if (!window.__hybridcutTimeline._streamReloading && !window.__hybridcutTimeline._streamReloadTimer && typeof window.__hybridcutTimeline._pendingSeek !== 'number' && typeof window.__pendingProjectSeek !== 'number') {
-                                                    window.__hybridcutTimeline.hideInitialPoster();
+                            div {
+                                id: "hybridcut-zoom-frame",
+                                style: "position: relative; width: 100%; height: 100%;",
+                                div {
+                                    id: "hybridcut-zoom-layer",
+                                    style: "position: relative; width: 100%; height: 100%;",
+                                    video {
+                                        key: "{stream_url}",
+                                        id: "hybridcut-video",
+                                        crossorigin: "anonymous",
+                                        class: "relative z-10 w-full h-full object-contain cursor-pointer select-none block pointer-events-auto",
+                                        src: "{stream_url}",
+                                        "data-file-path": "{data_file_path}",
+                                        "data-has-video": "{data_has_video}",
+                                        "data-has-audio": "{data_has_audio}",
+                                        "data-audio-codec": "{data_audio_codec}",
+                                        "data-audio-sidecar": "{data_audio_sidecar}",
+                                        "data-audio-track": "{audio_track_n}",
+                                        "data-scrub-frames": "{data_scrub_frames}",
+                                        muted: data_audio_sidecar == "1",
+                                        "data-port": "{server_port}",
+                                        playsinline: true,
+                                        autoplay: false,
+                                        preload: "auto",
+                                        controls: false,
+                                        onplay: move |_| {
+                                            let _ = dioxus::document::eval("if (window.__sendTimelinePlayback) window.__sendTimelinePlayback(true);");
+                                        },
+                                        onpause: move |_| {
+                                            let _ = dioxus::document::eval(r#"
+                                                var v = document.getElementById('hybridcut-video');
+                                                if (v && (v._shouldAutoPlay || v._pausedForScrub || !v.paused)) {
+                                                } else if (window.__sendTimelinePlayback) {
+                                                    window.__sendTimelinePlayback(false);
                                                 }
-                                            } else {
-                                                var ip = document.getElementById('hybridcut-initial-poster');
-                                                if (ip) ip.style.display = 'none';
-                                            }
+                                            "#);
+                                        },
+                                        onended: move |_| {
+                                            let _ = dioxus::document::eval(r#"
+                                                var v = document.getElementById('hybridcut-video');
+                                                if (v && (v._shouldAutoPlay || v._timelineBound)) {
+                                                } else {
+                                                    if (window.__hybridcutTimeline) {
+                                                        window.__hybridcutTimeline.activePlaySegment = null;
+                                                    }
+                                                    if (window.__sendTimelinePlayback) {
+                                                        window.__sendTimelinePlayback(false);
+                                                    }
+                                                }
+                                            "#);
+                                        },
+                                        onloadeddata: move |_| {
+                                            let js = r#"
+                                                var v = document.getElementById('hybridcut-video');
+                                                if (!v || !v.seeking) {
+                                                    if (window.__hybridcutTimeline && window.__hybridcutTimeline.hideInitialPoster) {
+                                                        if (!window.__hybridcutTimeline._streamReloading && !window.__hybridcutTimeline._streamReloadTimer && typeof window.__hybridcutTimeline._pendingSeek !== 'number' && typeof window.__pendingProjectSeek !== 'number') {
+                                                            window.__hybridcutTimeline.hideInitialPoster();
+                                                        }
+                                                    } else {
+                                                        var ip = document.getElementById('hybridcut-initial-poster');
+                                                        if (ip) ip.style.display = 'none';
+                                                    }
+                                                }
+                                            "#;
+                                            let _ = dioxus::document::eval(js);
+                                        },
+                                        onloadedmetadata: move |_| {
+                                            let js = r#"
+                                                var v = document.getElementById('hybridcut-video');
+                                                if (window.__hybridcutTimeline) {
+                                                    window.__hybridcutTimeline.bindVideo();
+                                                } else if (typeof window.__pendingProjectSeek === 'number' && v) {
+                                                    var target = window.__pendingProjectSeek;
+                                                    window.__pendingProjectSeek = null;
+                                                    try { v.currentTime = target; } catch(e) {}
+                                                }
+                                            "#;
+                                            let _ = dioxus::document::eval(js);
+                                        },
+                                    }
+                                    if let Some(ref poster_url) = meta.initial_poster {
+                                        img {
+                                            key: "{stream_url}",
+                                            id: "hybridcut-initial-poster",
+                                            src: "{poster_url}",
+                                            class: "absolute inset-0 w-full h-full object-contain pointer-events-none z-10",
                                         }
-                                    "#;
-                                    let _ = dioxus::document::eval(js);
-                                },
-                                onloadedmetadata: move |_| {
-                                    let js = r#"
-                                        var v = document.getElementById('hybridcut-video');
-                                        if (window.__hybridcutTimeline) {
-                                            window.__hybridcutTimeline.bindVideo();
-                                        } else if (typeof window.__pendingProjectSeek === 'number' && v) {
-                                            var target = window.__pendingProjectSeek;
-                                            window.__pendingProjectSeek = null;
-                                            try { v.currentTime = target; } catch(e) {}
-                                        }
-                                    "#;
-                                    let _ = dioxus::document::eval(js);
-                                },
-                            }
-                            if let Some(ref poster_url) = meta.initial_poster {
-                                img {
-                                    key: "{stream_url}",
-                                    id: "hybridcut-initial-poster",
-                                    src: "{poster_url}",
-                                    class: "absolute inset-0 w-full h-full object-contain pointer-events-none z-10",
+                                    }
+                                    canvas {
+                                        id: "hybridcut-freeze-canvas",
+                                        class: "absolute inset-0 w-full h-full object-contain pointer-events-none z-10",
+                                        style: "display: none;",
+                                    }
+                                    canvas {
+                                        id: "hybridcut-color-canvas",
+                                        class: "absolute inset-0 w-full h-full object-contain pointer-events-none z-20",
+                                        style: "display: none;",
+                                    }
                                 }
-                            }
-                            canvas {
-                                id: "hybridcut-freeze-canvas",
-                                class: "absolute inset-0 w-full h-full object-contain pointer-events-none z-10",
-                                style: "display: none;",
-                            }
-                            canvas {
-                                id: "hybridcut-color-canvas",
-                                class: "absolute inset-0 w-full h-full object-contain pointer-events-none z-20",
-                                style: "display: none;",
                             }
                         }
                     }

@@ -1,4 +1,5 @@
 pub mod clip_speed;
+pub mod clip_zoom;
 pub mod color_grading_panel;
 pub mod cut_list;
 pub mod export_panel;
