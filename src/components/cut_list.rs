@@ -114,7 +114,7 @@ fn CutCard(
     let clip_start = seg.start;
     let card_class = if is_dragging_this {
         format!("{} is-dragging p-2.5 rounded-lg border transition-all cursor-pointer select-none relative opacity-40", card_state_class)
-    } else if is_color_picker_open {
+    } else if is_color_picker_open || is_zoom_open {
         format!("{} p-2.5 rounded-lg border transition-all cursor-pointer select-none relative z-50", card_state_class)
     } else {
         format!("{} p-2.5 rounded-lg border transition-all cursor-pointer select-none relative hover:brightness-110", card_state_class)

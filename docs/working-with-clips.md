@@ -97,7 +97,8 @@ Switch on **Apply to all clips** to give every clip the same speed.
 1. Click the zoom icon on the clip, the magnifier next to the speed icon.
 2. Move the slider, or scroll on the video, to zoom in.
 3. Drag the video until you see the part you want.
-4. Under **Same zoom for**, tick any other clips that should get the same zoom, and click **OK**.
+4. If other clips should get the same zoom, open the **Same zoom for** list and tick them.
+5. Click **OK**.
 
 What you see in the player is what you get. Clips you did not tick stay as they are, and the exported video keeps its full size. To undo it, open Zoom again and click **Remove zoom**.
 
