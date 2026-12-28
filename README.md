@@ -64,6 +64,7 @@ HybridCut checks your video and recommends a mode. You make the final choice. [R
 - Make a clip faster or slower
 - Zoom in on a part of the picture
 - Blur a face, a number plate or any other area
+- Put text, a logo or a watermark on the video
 - Preview only the parts you are keeping
 - Save clips as separate files, one merged file, or chapters
 

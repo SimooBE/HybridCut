@@ -50,11 +50,17 @@ pub fn VideoPlayer(
     #[props(default)]
     clip_blurs: Vec<(String, f64, f64, crate::state::ClipBlur)>,
     #[props(default)]
-    blur_bar: Option<Element>,
+    clip_overlays: Vec<(String, f64, f64, Vec<crate::state::OverlayItem>)>,
     #[props(default)]
-    is_clip_blurred: bool,
+    tool_bar: Option<Element>,
+    #[props(default)]
+    is_blur_on: bool,
+    #[props(default)]
+    is_overlay_on: bool,
     #[props(default)]
     on_toggle_blur: EventHandler<()>,
+    #[props(default)]
+    on_toggle_overlay: EventHandler<()>,
     #[props(default)]
     cut_ranges: Vec<(f64, f64)>,
     #[props(default)]
@@ -498,6 +504,35 @@ pub fn VideoPlayer(
         }
     ));
 
+    use_effect(use_reactive((&crop_mode, &custom_crop, &crop_position, &black_border_crop, &metadata, &orientation),
+        move |(mode, custom_crop, crop_position, borders, meta, (rotate_deg, flip))| {
+            let Some(meta) = meta else { return };
+            let borders = borders.read().as_ref().map(|c| c.oriented(rotate_deg, &flip));
+            let (aspect_ratio_crop, custom_crop) = match (mode.as_str(), borders) {
+                ("black-borders", Some(crop)) => ("custom".to_string(), Some(crop)),
+                ("black-borders", None) => ("original".to_string(), None),
+                _ => (mode, custom_crop),
+            };
+            let edits = crate::state::ExportSettings { aspect_ratio_crop, custom_crop, crop_position, rotate_deg, flip, ..Default::default() };
+            let frame = serde_json::to_string(&crate::media::cutter::output_frame(&edits, &meta)).unwrap_or_default();
+            let port = crate::media::server::SERVER_PORT.load(std::sync::atomic::Ordering::Relaxed);
+            let _ = dioxus::document::eval(&format!(
+                "if (window.__hybridcutOverlay) window.__hybridcutOverlay.setFrame({frame}, {port});"
+            ));
+        }
+    ));
+
+    use_effect(use_reactive((&clip_overlays, &metadata), move |(overlays, _meta)| {
+        let list: Vec<_> = overlays
+            .iter()
+            .map(|(id, start, end, items)| serde_json::json!({ "id": id, "start": start, "end": end, "overlay": items }))
+            .collect();
+        let _ = dioxus::document::eval(&format!(
+            "if (window.__hybridcutOverlay) window.__hybridcutOverlay.setClips({});",
+            serde_json::Value::Array(list)
+        ));
+    }));
+
     use_effect(use_reactive((&rotate_deg,), move |(deg,)| {
         if *last_prop_deg.read() != deg {
             last_prop_deg.set(deg);
@@ -851,11 +886,15 @@ pub fn VideoPlayer(
                                 }
                             }
                         }
+                        div {
+                            id: "hybridcut-overlay-layer",
+                            style: "position: absolute; z-index: 28; pointer-events: none; display: none;",
+                        }
                     }
                 }
             }
 
-            if let Some(ref bar) = blur_bar {
+            if let Some(ref bar) = tool_bar {
                 {bar.clone()}
             }
 
@@ -1365,7 +1404,7 @@ pub fn VideoPlayer(
                     button {
                         r#type: "button",
                         disabled: cut_ranges.is_empty(),
-                        class: if blur_bar.is_some() || is_clip_blurred {
+                        class: if is_blur_on {
                             "relative w-7 h-7 flex items-center justify-center rounded-lg transition cursor-pointer border shadow-xs active:scale-95 bg-teal-500/20 text-teal-300 border-teal-500/50 hover:bg-teal-500/30"
                         } else {
                             "relative w-7 h-7 flex items-center justify-center rounded-lg transition cursor-pointer border shadow-xs active:scale-95 bg-zinc-950 text-zinc-400 hover:text-zinc-200 border-zinc-700 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed"
@@ -1386,6 +1425,35 @@ pub fn VideoPlayer(
                             stroke_linejoin: "round",
                             path { d: "M200 148A72 72 0 0 1 56 148C56 84 128 40 128 40S200 84 200 148Z" }
                             path { d: "M164 150A36 36 0 0 1 134 184" }
+                        }
+                    }
+
+                    button {
+                        r#type: "button",
+                        disabled: cut_ranges.is_empty(),
+                        class: if is_overlay_on {
+                            "relative w-7 h-7 flex items-center justify-center rounded-lg transition cursor-pointer border shadow-xs active:scale-95 bg-teal-500/20 text-teal-300 border-teal-500/50 hover:bg-teal-500/30"
+                        } else {
+                            "relative w-7 h-7 flex items-center justify-center rounded-lg transition cursor-pointer border shadow-xs active:scale-95 bg-zinc-950 text-zinc-400 hover:text-zinc-200 border-zinc-700 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed"
+                        },
+                        title: "Overlay: Text and Images",
+                        aria_label: "Overlay: Text and Images",
+                        onclick: move |e| {
+                            e.stop_propagation();
+                            on_toggle_overlay.call(());
+                        },
+                        svg {
+                            class: "w-5 h-5 shrink-0 pointer-events-none",
+                            view_box: "24 24 208 208",
+                            fill: "none",
+                            stroke: "currentColor",
+                            stroke_width: "16",
+                            stroke_linecap: "round",
+                            stroke_linejoin: "round",
+                            rect { x: "40", y: "48", width: "176", height: "160", rx: "8" }
+                            path { d: "M96 108V92H160V108" }
+                            line { x1: "128", y1: "92", x2: "128", y2: "164" }
+                            line { x1: "112", y1: "164", x2: "144", y2: "164" }
                         }
                     }
 

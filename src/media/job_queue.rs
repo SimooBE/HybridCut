@@ -372,6 +372,8 @@ mod tests {
                 smooth: false,
                 zoom: None,
                 blur: None,
+                overlay: Vec::new(),
+                overlay_picture: None,
             }],
             metadata: None,
             status: status.to_string(),

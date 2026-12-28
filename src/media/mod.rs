@@ -7,6 +7,7 @@ pub mod downloader;
 pub mod frame_time;
 pub mod job_queue;
 pub mod media_gen;
+pub mod overlay;
 pub mod probe;
 pub mod server;
 pub mod taskbar;

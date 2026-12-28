@@ -1209,6 +1209,12 @@ fn reorder_segments_helper(
     Some(moved.start)
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum ClipTool {
+    Blur,
+    Overlay,
+}
+
 fn create_cut_job_from_state(
     meta: &VideoMetadata,
     settings: &ExportSettings,
@@ -1235,6 +1241,8 @@ fn create_cut_job_from_state(
             smooth: false,
             zoom: None,
             blur: None,
+            overlay: Vec::new(),
+            overlay_picture: None,
         }]
     } else {
         segs.to_vec()
@@ -1547,15 +1555,15 @@ pub fn App() -> Element {
     let mut update_dialog = use_signal(|| None::<Option<crate::updater::UpdateInfo>>);
     let mut show_report_problem = use_signal(|| false);
     let mut zoom_segment_id = use_signal(|| None::<String>);
-    let mut is_blur_open = use_signal(|| false);
+    let mut clip_tool = use_signal(|| None::<ClipTool>);
     let open_file = use_memo(move || metadata.read().as_ref().map(|m| m.file_path.clone()));
     use_effect(move || {
         let _ = open_file.read();
-        is_blur_open.set(false);
+        clip_tool.set(None);
     });
     use_effect(move || {
         if zoom_segment_id.read().is_some() {
-            is_blur_open.set(false);
+            clip_tool.set(None);
         }
     });
 
@@ -2772,6 +2780,7 @@ pub fn App() -> Element {
             part2.smooth = target.smooth;
             part2.zoom = target.zoom;
             part2.blur = target.blur.clone();
+            part2.overlay = target.overlay.clone();
             part2.audio_muted = target.audio_muted;
 
             let mut next_segs = cur_segs;
@@ -3360,6 +3369,20 @@ pub fn App() -> Element {
         is_dirty.set(true);
     };
 
+    let on_set_overlay = move |(ids, overlay): (Vec<String>, Vec<crate::state::OverlayItem>)| {
+        let mut segs = segments.read().clone();
+        let wanted = |s: &Segment| ids.contains(&s.id);
+        if !segs.iter().any(|s| wanted(s) && s.overlay != overlay) {
+            return;
+        }
+        record_history_fn(segments, history_past, history_future);
+        for s in segs.iter_mut().filter(|s| wanted(s)) {
+            s.overlay = overlay.clone();
+        }
+        segments.set(segs);
+        is_dirty.set(true);
+    };
+
     let on_set_blur = move |(ids, blur): (Vec<String>, Option<crate::state::ClipBlur>)| {
         let mut segs = segments.read().clone();
         let wanted = |s: &Segment| ids.contains(&s.id);
@@ -3706,40 +3729,47 @@ pub fn App() -> Element {
     };
 
     let on_add_to_queue = move |_| {
-        if let Some(ref meta) = *metadata.read() {
-            let segs = segments.read().clone();
-            let mut s_read = export_settings.read().clone();
-            s_read.rotate_deg = *rotate_deg.read();
-            s_read.flip = flip_mode.read().clone();
-            s_read.aspect_ratio_crop = crop_mode.read().clone();
-            let def_dir = app_settings.read().default_export_dir.clone();
-            let q_job = create_cut_job_from_state(meta, &s_read, &segs, &def_dir);
+        spawn(async move {
+            let loaded = metadata.read().clone();
+            if let Some(ref meta) = loaded {
+                let mut segs = segments.read().clone();
+                let mut s_read = export_settings.read().clone();
+                s_read.rotate_deg = *rotate_deg.read();
+                s_read.flip = flip_mode.read().clone();
+                s_read.aspect_ratio_crop = crop_mode.read().clone();
+                if let Err(reason) = crate::media::overlay::draw_overlays(&mut segs, &s_read, meta).await {
+                    alert_dialog.set(Some(("Export not started".to_string(), reason, None)));
+                    return;
+                }
+                let def_dir = app_settings.read().default_export_dir.clone();
+                let q_job = create_cut_job_from_state(meta, &s_read, &segs, &def_dir);
 
-            let mut q = export_queue.read().clone();
-            let clip_count = q_job.segments.len();
-            q.push(q_job);
-            export_queue.set(q);
+                let mut q = export_queue.read().clone();
+                let clip_count = q_job.segments.len();
+                q.push(q_job);
+                export_queue.set(q);
 
-            let mut s_reset = export_settings.read().clone();
-            s_reset.output_filename_pattern = crate::components::export_panel::DEFAULT_OUTPUT_NAME.to_string();
-            if s_read.aspect_ratio_crop == "black-borders" {
-                crop_mode.set("original".to_string());
-                s_reset.aspect_ratio_crop = "original".to_string();
-                s_reset.custom_crop = None;
-                s_reset.crop_position = 50.0;
+                let mut s_reset = export_settings.read().clone();
+                s_reset.output_filename_pattern = crate::components::export_panel::DEFAULT_OUTPUT_NAME.to_string();
+                if s_read.aspect_ratio_crop == "black-borders" {
+                    crop_mode.set("original".to_string());
+                    s_reset.aspect_ratio_crop = "original".to_string();
+                    s_reset.custom_crop = None;
+                    s_reset.crop_position = 50.0;
+                }
+                export_settings.set(s_reset);
+
+                active_modal.set(ModalType::Queue);
+
+                set_toast(
+                    format!("Added {} clip(s) to export queue", clip_count),
+                    false,
+                    toast,
+                );
+            } else {
+                set_toast("No media loaded to add to queue".to_string(), true, toast);
             }
-            export_settings.set(s_reset);
-
-            active_modal.set(ModalType::Queue);
-
-            set_toast(
-                format!("Added {} clip(s) to export queue", clip_count),
-                false,
-                toast,
-            );
-        } else {
-            set_toast("No media loaded to add to queue".to_string(), true, toast);
-        }
+        });
     };
 
     let on_start_queue = move |_| {
@@ -3938,46 +3968,53 @@ pub fn App() -> Element {
     };
 
     let on_start_export = move |_| {
-        if let Some(ref meta) = *metadata.read() {
-            let segs = segments.read().clone();
-            let mut s_read = export_settings.read().clone();
-            s_read.rotate_deg = *rotate_deg.read();
-            s_read.flip = flip_mode.read().clone();
-            s_read.aspect_ratio_crop = crop_mode.read().clone();
-            let def_dir = app_settings.read().default_export_dir.clone();
-            let q_job = create_cut_job_from_state(meta, &s_read, &segs, &def_dir);
+        spawn(async move {
+            let loaded = metadata.read().clone();
+            if let Some(ref meta) = loaded {
+                let mut segs = segments.read().clone();
+                let mut s_read = export_settings.read().clone();
+                s_read.rotate_deg = *rotate_deg.read();
+                s_read.flip = flip_mode.read().clone();
+                s_read.aspect_ratio_crop = crop_mode.read().clone();
+                if let Err(reason) = crate::media::overlay::draw_overlays(&mut segs, &s_read, meta).await {
+                    alert_dialog.set(Some(("Export not started".to_string(), reason, None)));
+                    return;
+                }
+                let def_dir = app_settings.read().default_export_dir.clone();
+                let q_job = create_cut_job_from_state(meta, &s_read, &segs, &def_dir);
 
-            let mut q = export_queue.read().clone();
-            q.push(q_job);
-            export_queue.set(q);
+                let mut q = export_queue.read().clone();
+                q.push(q_job);
+                export_queue.set(q);
 
-            let mut s_reset = export_settings.read().clone();
-            s_reset.output_filename_pattern = crate::components::export_panel::DEFAULT_OUTPUT_NAME.to_string();
-            if s_read.aspect_ratio_crop == "black-borders" {
-                crop_mode.set("original".to_string());
-                s_reset.aspect_ratio_crop = "original".to_string();
-                s_reset.custom_crop = None;
-                s_reset.crop_position = 50.0;
+                let mut s_reset = export_settings.read().clone();
+                s_reset.output_filename_pattern = crate::components::export_panel::DEFAULT_OUTPUT_NAME.to_string();
+                if s_read.aspect_ratio_crop == "black-borders" {
+                    crop_mode.set("original".to_string());
+                    s_reset.aspect_ratio_crop = "original".to_string();
+                    s_reset.custom_crop = None;
+                    s_reset.crop_position = 50.0;
+                }
+                export_settings.set(s_reset);
+
+                is_queue_paused.set(false);
+                crate::media::cutter::resume_active_cut();
+                crate::media::taskbar::set_resumed();
+
+                active_modal.set(ModalType::Queue);
+
+                process_next_queued_job(
+                    export_queue,
+                    is_exporting,
+                    is_queue_paused,
+                    when_done_action,
+                    recent_cut_job,
+                    toast,
+                );
+            } else {
+                set_toast("No media loaded to export".to_string(), true, toast);
             }
-            export_settings.set(s_reset);
-
-            is_queue_paused.set(false);
-            crate::media::cutter::resume_active_cut();
-            crate::media::taskbar::set_resumed();
-
-            active_modal.set(ModalType::Queue);
-
-            process_next_queued_job(
-                export_queue,
-                is_exporting,
-                is_queue_paused,
-                when_done_action,
-                recent_cut_job,
-                toast,
-            );
-        } else {
-            set_toast("No media loaded to export".to_string(), true, toast);
-        }
+        });
     };
 
     let active_seg = {
@@ -3987,7 +4024,14 @@ pub fn App() -> Element {
             .and_then(|id| segs.iter().find(|s| &s.id == id).cloned())
             .or_else(|| segs.first().cloned())
     };
-    let blur_clip: Option<Segment> = active_seg.clone();
+    let tool_clip: Option<Segment> = active_seg.clone();
+    let mut toggle_clip_tool = move |tool: ClipTool| {
+        let is_open = *clip_tool.peek() == Some(tool);
+        if !is_open {
+            zoom_segment_id.set(None);
+        }
+        clip_tool.set((!is_open).then_some(tool));
+    };
     let effective_active_id = active_seg.as_ref().map(|s| s.id.clone());
 
     let total_cut_duration: f64 = segments.read().iter().map(|s| s.output_duration()).sum();
@@ -4300,7 +4344,7 @@ pub fn App() -> Element {
                         default_export_dir: app_settings.read().default_export_dir.clone(),
                         on_export: move |s: ExportSettings| {
                             export_settings.set(s);
-                            let mut start = on_start_export;
+                            let start = on_start_export;
                             start(());
                         },
                     }
@@ -4740,35 +4784,51 @@ pub fn App() -> Element {
                                     .iter()
                                     .filter_map(|s| s.blurred().map(|b| (s.id.clone(), s.start, s.end, b)))
                                     .collect::<Vec<_>>(),
-                                is_clip_blurred: blur_clip.as_ref().is_some_and(|s| s.blurred().is_some()),
-                                on_toggle_blur: move |_| {
-                                    let is_open = *is_blur_open.peek();
-                                    if !is_open {
-                                        zoom_segment_id.set(None);
-                                    }
-                                    is_blur_open.set(!is_open);
-                                },
-                                blur_bar: blur_clip.clone().filter(|_| *is_blur_open.read()).map(|clip| {
+                                clip_overlays: segments
+                                    .read()
+                                    .iter()
+                                    .filter(|s| s.has_overlay())
+                                    .map(|s| (s.id.clone(), s.start, s.end, s.overlay_items()))
+                                    .collect::<Vec<_>>(),
+                                is_blur_on: *clip_tool.read() == Some(ClipTool::Blur) || tool_clip.as_ref().is_some_and(|s| s.blurred().is_some()),
+                                is_overlay_on: *clip_tool.read() == Some(ClipTool::Overlay) || tool_clip.as_ref().is_some_and(|s| s.has_overlay()),
+                                on_toggle_blur: move |_| toggle_clip_tool(ClipTool::Blur),
+                                on_toggle_overlay: move |_| toggle_clip_tool(ClipTool::Overlay),
+                                tool_bar: tool_clip.clone().zip(*clip_tool.read()).map(|(clip, tool)| {
                                     let id = clip.id.clone();
                                     let clip_start = clip.start;
                                     let other_clips = crate::components::same_for::OtherClip::all_but(&segments.read(), &clip.id);
-                                    rsx! {
-                                        crate::components::clip_blur::ClipBlurBar {
-                                            key: "{clip.id}",
-                                            other_clips: other_clips,
-                                            seg: clip.clone(),
-                                            on_apply: on_set_blur,
-                                            on_show_clip: move |is_elsewhere: bool| {
-                                                if active_segment_id.peek().as_ref() != Some(&id) {
-                                                    active_segment_id.set(Some(id.clone()));
-                                                    selected_segment_ids.set(vec![id.clone()]);
-                                                }
-                                                if is_elsewhere {
-                                                    on_seek(clip_start);
-                                                }
-                                            },
-                                            on_close: move |_| is_blur_open.set(false),
+                                    let on_show_clip = move |is_elsewhere: bool| {
+                                        if active_segment_id.peek().as_ref() != Some(&id) {
+                                            active_segment_id.set(Some(id.clone()));
+                                            selected_segment_ids.set(vec![id.clone()]);
                                         }
+                                        if is_elsewhere {
+                                            on_seek(clip_start);
+                                        }
+                                    };
+                                    let on_close = move |_| clip_tool.set(None);
+                                    match tool {
+                                        ClipTool::Blur => rsx! {
+                                            crate::components::clip_blur::ClipBlurBar {
+                                                key: "{clip.id}",
+                                                other_clips: other_clips,
+                                                seg: clip.clone(),
+                                                on_apply: on_set_blur,
+                                                on_show_clip: on_show_clip,
+                                                on_close: on_close,
+                                            }
+                                        },
+                                        ClipTool::Overlay => rsx! {
+                                            crate::components::clip_overlay::ClipOverlayBar {
+                                                key: "{clip.id}",
+                                                other_clips: other_clips,
+                                                seg: clip.clone(),
+                                                on_apply: on_set_overlay,
+                                                on_show_clip: on_show_clip,
+                                                on_close: on_close,
+                                            }
+                                        },
                                     }
                                 }),
                                 cut_ranges: segments

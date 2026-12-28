@@ -1,6 +1,7 @@
 use crate::state::{
     CutJob, EncoderInfo, ExportSettings, Preset, Segment, VideoMetadata,
 };
+use crate::components::modals::settings_modal::general_tab::Choice;
 use dioxus::document::eval;
 use dioxus::prelude::*;
 use std::path::Path;
@@ -227,6 +228,9 @@ pub fn reencode_reasons_for(
     }
     if segments.iter().any(|s| s.blurred().is_some()) && settings.multi_cut_mode != "chapters" {
         reencode_reasons.push("Blur".to_string());
+    }
+    if segments.iter().any(|s| s.has_overlay()) && settings.multi_cut_mode != "chapters" {
+        reencode_reasons.push("Overlay".to_string());
     }
     if settings.flip != "none" && !settings.flip.is_empty() {
         let flip_label = if settings.flip == "horizontal" || settings.flip == "hflip" {
@@ -1123,42 +1127,22 @@ pub fn ExportModal(
                                 div { class: "space-y-2",
                                     div { class: "flex items-center justify-between gap-2",
                                         span { class: "text-[11px] text-zinc-400", "Rate Control" }
-                                        div { class: "inline-flex bg-zinc-900 border border-zinc-700 rounded-lg p-0.5 text-[11px]",
-                                            button {
-                                                r#type: "button",
-                                                class: if !settings.target_size_enabled {
-                                                    "px-2.5 py-0.5 rounded-md bg-teal-500/20 text-teal-300 font-semibold transition cursor-pointer"
-                                                } else {
-                                                    "px-2.5 py-0.5 rounded-md text-zinc-400 hover:text-zinc-200 transition cursor-pointer"
-                                                },
-                                                onclick: {
-                                                    let mut s = settings.clone();
-                                                    move |_| {
-                                                        s.target_size_enabled = false;
-                                                        on_change_settings.call(s.clone());
+                                        Choice {
+                                            options: vec![
+                                                ("quality".to_string(), "Quality (CRF)".to_string()),
+                                                ("size".to_string(), "Target Size (MB)".to_string()),
+                                            ],
+                                            value: if settings.target_size_enabled { "size" } else { "quality" },
+                                            on_change: {
+                                                let mut s = settings.clone();
+                                                move |v: String| {
+                                                    s.target_size_enabled = v == "size";
+                                                    if s.target_size_enabled && s.target_size_mb <= 0.0 {
+                                                        s.target_size_mb = 25.0;
                                                     }
-                                                },
-                                                "Quality (CRF)"
-                                            }
-                                            button {
-                                                r#type: "button",
-                                                class: if settings.target_size_enabled {
-                                                    "px-2.5 py-0.5 rounded-md bg-teal-500/20 text-teal-300 font-semibold transition cursor-pointer"
-                                                } else {
-                                                    "px-2.5 py-0.5 rounded-md text-zinc-400 hover:text-zinc-200 transition cursor-pointer"
-                                                },
-                                                onclick: {
-                                                    let mut s = settings.clone();
-                                                    move |_| {
-                                                        s.target_size_enabled = true;
-                                                        if s.target_size_mb <= 0.0 {
-                                                            s.target_size_mb = 25.0;
-                                                        }
-                                                        on_change_settings.call(s.clone());
-                                                    }
-                                                },
-                                                "Target Size (MB)"
-                                            }
+                                                    on_change_settings.call(s.clone());
+                                                }
+                                            },
                                         }
                                     }
 
@@ -1221,24 +1205,20 @@ pub fn ExportModal(
                                             rsx! {
                                                 div { class: "space-y-2 bg-zinc-900/60 border border-zinc-800 rounded-lg p-2.5",
                                                     div { class: "flex items-center gap-1.5 flex-wrap",
-                                                        for mb in [10.0f64, 25.0, 50.0, 100.0] {
-                                                            button {
-                                                                key: "mb-{mb}",
-                                                                r#type: "button",
-                                                                class: if (settings.target_size_mb - mb).abs() < 0.05 {
-                                                                    "px-2.5 py-1 rounded-md text-[11px] font-semibold bg-teal-500/20 text-teal-300 border border-teal-500/50 transition cursor-pointer"
-                                                                } else {
-                                                                    "px-2.5 py-1 rounded-md text-[11px] bg-zinc-950 text-zinc-300 border border-zinc-700 hover:bg-zinc-800 transition cursor-pointer"
-                                                                },
-                                                                onclick: {
-                                                                    let mut s = settings.clone();
-                                                                    move |_| {
+                                                        Choice {
+                                                            options: ["10", "25", "50", "100"]
+                                                                .map(|mb| (mb.to_string(), format!("{mb} MB")))
+                                                                .to_vec(),
+                                                            value: "{settings.target_size_mb}",
+                                                            on_change: {
+                                                                let mut s = settings.clone();
+                                                                move |mb: String| {
+                                                                    if let Ok(mb) = mb.parse() {
                                                                         s.target_size_mb = mb;
                                                                         on_change_settings.call(s.clone());
                                                                     }
-                                                                },
-                                                                "{mb as u32} MB"
-                                                            }
+                                                                }
+                                                            },
                                                         }
                                                         div { class: "flex items-center gap-1 ml-auto",
                                                             input {
@@ -1446,26 +1426,20 @@ pub fn ExportModal(
                             div { class: "space-y-1.5",
                                 div { class: "flex items-center justify-between gap-2 flex-wrap",
                                     span { class: "text-[12px] font-semibold text-zinc-100", "Audio Edge Fade" }
-                                    div { class: "inline-flex items-center gap-1",
-                                        for (ms, lbl) in [(0u32, "Off"), (25, "25 ms"), (500, "0.5 s"), (1000, "1 s")] {
-                                            button {
-                                                key: "fade-{ms}",
-                                                r#type: "button",
-                                                class: if settings.audio_fade_ms == ms {
-                                                    "px-2.5 py-1 rounded-md text-[11px] font-semibold bg-teal-500/20 text-teal-300 border border-teal-500/50 transition cursor-pointer"
-                                                } else {
-                                                    "px-2.5 py-1 rounded-md text-[11px] bg-zinc-950 text-zinc-300 border border-zinc-700 hover:bg-zinc-800 transition cursor-pointer"
-                                                },
-                                                onclick: {
-                                                    let mut s = settings.clone();
-                                                    move |_| {
-                                                        s.audio_fade_ms = ms;
-                                                        on_change_settings.call(s.clone());
-                                                    }
-                                                },
-                                                "{lbl}"
+                                    Choice {
+                                        options: [("0", "Off"), ("25", "25 ms"), ("500", "0.5 s"), ("1000", "1 s")]
+                                            .map(|(ms, label)| (ms.to_string(), label.to_string()))
+                                            .to_vec(),
+                                        value: "{settings.audio_fade_ms}",
+                                        on_change: {
+                                            let mut s = settings.clone();
+                                            move |ms: String| {
+                                                if let Ok(ms) = ms.parse() {
+                                                    s.audio_fade_ms = ms;
+                                                    on_change_settings.call(s.clone());
+                                                }
                                             }
-                                        }
+                                        },
                                     }
                                 }
                                 p { class: "text-[11px] text-zinc-500",

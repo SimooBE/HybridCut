@@ -126,6 +126,22 @@ Everything inside the box is fully blurred, and the blur fades out softly around
 > [!NOTE]
 > Blur needs [Full re-encode](export-modes.md#full-re-encode). HybridCut chooses it for you. Snapshots and GIF/WebP files do not include the blur.
 
+## Put text or images on the video
+
+1. Click the clip, then click the **T** icon under the video, next to Blur.
+2. Click **Add text** and type, or click **Add image** and choose a PNG, JPG or WebP file. You can add as many as you want.
+3. Drag it to its place, and pull a corner to resize it. The small X removes it.
+4. Choose the font, style and color of a text. **Opacity** makes text and images see-through, for example for a watermark.
+5. If other clips should get the same, open the **Same overlay for** list and tick them.
+6. Click **OK**.
+
+The exported video shows everything exactly where you placed it. An overlay stays on the clip from start to end. To show it for a shorter time, split the clip and add it to one part only.
+
+With zoom, crop, rotate or flip, text and images are placed on the finished picture, so they are never turned, mirrored or cut off by the crop.
+
+> [!NOTE]
+> A project remembers where your images are. If you move or delete an image, HybridCut tells you when you export. Overlays need [Full re-encode](export-modes.md#full-re-encode). HybridCut chooses it for you.
+
 ## Add clips from a list of times
 
 Do you have the times in a note or a spreadsheet? Copy them, click the clipboard icon at the top of the Clips list, and choose how they are written. Put one clip on each line, first the start and then the end:

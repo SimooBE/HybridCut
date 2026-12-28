@@ -716,7 +716,7 @@ mod tests {
     }
 
     fn plain() -> VideoColors {
-        VideoColors { matrix: "bt709", tagged: true, hdr: None, rgb: false }
+        VideoColors { matrix: "bt709", tagged: true, hdr: None, rgb: false, full_range: false }
     }
 
     #[test]

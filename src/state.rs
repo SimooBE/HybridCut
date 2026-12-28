@@ -178,6 +178,59 @@ pub struct Segment {
     pub zoom: Option<ClipZoom>,
     #[serde(default)]
     pub blur: Option<ClipBlur>,
+    #[serde(default)]
+    pub overlay: Vec<OverlayItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay_picture: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum OverlayKind {
+    #[default]
+    Text,
+    Image,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct OverlayItem {
+    pub kind: OverlayKind,
+    pub text: String,
+    pub font: String,
+    pub color: String,
+    pub style: String,
+    pub path: String,
+    pub x: f64,
+    pub y: f64,
+    pub size: f64,
+    pub opacity: f64,
+}
+
+impl Default for OverlayItem {
+    fn default() -> Self {
+        Self {
+            kind: OverlayKind::Text,
+            text: String::new(),
+            font: "Arial".to_string(),
+            color: "#ffffff".to_string(),
+            style: "outline".to_string(),
+            path: String::new(),
+            x: 0.5,
+            y: 0.5,
+            size: 0.1,
+            opacity: 100.0,
+        }
+    }
+}
+
+impl OverlayItem {
+    pub fn is_visible(&self) -> bool {
+        match self.kind {
+            OverlayKind::Text => !self.text.trim().is_empty(),
+            OverlayKind::Image => !self.path.is_empty(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
@@ -303,6 +356,8 @@ impl Segment {
             smooth: false,
             zoom: None,
             blur: None,
+            overlay: Vec::new(),
+            overlay_picture: None,
         }
     }
 
@@ -325,6 +380,14 @@ impl Segment {
 
     pub fn blurred(&self) -> Option<ClipBlur> {
         self.blur.clone().map(ClipBlur::checked).filter(ClipBlur::is_on)
+    }
+
+    pub fn has_overlay(&self) -> bool {
+        self.overlay.iter().any(OverlayItem::is_visible)
+    }
+
+    pub fn overlay_items(&self) -> Vec<OverlayItem> {
+        self.overlay.iter().filter(|item| item.is_visible()).cloned().collect()
     }
 
     pub fn output_duration(&self) -> f64 {

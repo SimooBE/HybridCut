@@ -15,6 +15,7 @@ pub struct VideoColors {
     pub tagged: bool,
     pub hdr: Option<Hdr>,
     pub rgb: bool,
+    pub full_range: bool,
 }
 
 impl VideoColors {
@@ -50,7 +51,8 @@ impl VideoColors {
             "arib-std-b67" if tagged && !rgb => Some(Hdr::Hlg),
             _ => None,
         };
-        Some(Self { matrix, tagged, hdr, rgb })
+        let full_range = pix_fmt.starts_with("yuvj") || value("color_range") == "pc";
+        Some(Self { matrix, tagged, hdr, rgb, full_range })
     }
 
     pub fn tag_filter(&self) -> Option<String> {
@@ -178,14 +180,14 @@ pub fn video_colors(file_path: &str) -> VideoColors {
         .args([
             "-v", "error", "-probesize", "5000000", "-analyzeduration", "2000000",
             "-select_streams", "v:0", "-show_entries",
-            "stream=height,pix_fmt,color_space,color_transfer,color_primaries",
+            "stream=height,pix_fmt,color_range,color_space,color_transfer,color_primaries",
             "-of", "default=noprint_wrappers=1", file_path,
         ])
         .stderr(Stdio::null())
         .output();
     let found = out.ok().and_then(|o| VideoColors::from_probe(&String::from_utf8_lossy(&o.stdout)));
     let Some(colors) = found else {
-        return VideoColors { matrix: "auto", tagged: true, hdr: None, rgb: false };
+        return VideoColors { matrix: "auto", tagged: true, hdr: None, rgb: false, full_range: false };
     };
     if let Ok(mut cache) = CACHE.lock() {
         if cache.len() >= 50 {

@@ -441,11 +441,61 @@ fn zoom_filter(zoom: crate::state::ClipZoom, metadata: &VideoMetadata) -> String
     )
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutputFrame {
+    pub source_width: i64,
+    pub source_height: i64,
+    pub x: i64,
+    pub y: i64,
+    pub width: i64,
+    pub height: i64,
+}
+
+fn has_crop(settings: &crate::state::ExportSettings) -> bool {
+    !matches!(settings.aspect_ratio_crop.as_str(), "" | "none" | "original")
+}
+
+pub fn output_frame(settings: &crate::state::ExportSettings, metadata: &VideoMetadata) -> OutputFrame {
+    let (src_w, src_h) = frame_size(metadata);
+    let sideways = settings.rotate_deg.rem_euclid(180) == 90;
+    let (src_w, src_h) = if sideways { (src_h, src_w) } else { (src_w, src_h) };
+    let (source_width, source_height) = (src_w as i64, src_h as i64);
+    let even = |v: f64| (v / 2.0).floor() as i64 * 2;
+    let (width, height, x, y) = match &settings.custom_crop {
+        _ if !has_crop(settings) => (source_width, source_height, 0, 0),
+        Some(c) if settings.aspect_ratio_crop == "custom" => {
+            (even(src_w * c.width), even(src_h * c.height), even(src_w * c.x), even(src_h * c.y))
+        }
+        _ => {
+            let pan = settings.crop_position.clamp(0.0, 100.0);
+            let target_ratio = match settings.aspect_ratio_crop.as_str() {
+                "1:1" => 1.0,
+                "4:5" => 4.0 / 5.0,
+                _ => 9.0 / 16.0,
+            };
+            if src_w / src_h > target_ratio {
+                let width = even(src_h * target_ratio);
+                (width, source_height, even((source_width - width).max(0) as f64 * (pan / 100.0)), 0)
+            } else {
+                let height = even(src_w / target_ratio);
+                (source_width, height, 0, even((source_height - height).max(0) as f64 / 2.0))
+            }
+        }
+    };
+    let (width, height) = (width.clamp(2.min(source_width), source_width), height.clamp(2.min(source_height), source_height));
+    OutputFrame {
+        source_width,
+        source_height,
+        x: x.clamp(0, source_width - width),
+        y: y.clamp(0, source_height - height),
+        width,
+        height,
+    }
+}
+
 pub fn frame_filters(settings: &crate::state::ExportSettings, metadata: &VideoMetadata) -> Vec<String> {
     let mut filters: Vec<String> = Vec::new();
-    let has_crop = settings.aspect_ratio_crop != "original"
-        && settings.aspect_ratio_crop != "none"
-        && !settings.aspect_ratio_crop.is_empty();
     if settings.rotate_deg != 0 {
         match settings.rotate_deg {
             90 => filters.push("transpose=1".to_string()),
@@ -459,50 +509,55 @@ pub fn frame_filters(settings: &crate::state::ExportSettings, metadata: &VideoMe
     } else if settings.flip == "vertical" || settings.flip == "vflip" {
         filters.push("vflip".to_string());
     }
-    if has_crop {
-        let (src_w, src_h) = frame_size(metadata);
-        let sideways = settings.rotate_deg.rem_euclid(180) == 90;
-        let (src_w, src_h) = if sideways { (src_h, src_w) } else { (src_w, src_h) };
-        if settings.aspect_ratio_crop == "custom" && settings.custom_crop.is_some() {
-            let c = settings.custom_crop.as_ref().unwrap();
-            let crop_w = ((src_w * c.width / 2.0).floor() as i64 * 2).clamp(2, src_w as i64);
-            let crop_h = ((src_h * c.height / 2.0).floor() as i64 * 2).clamp(2, src_h as i64);
-            let crop_x = ((src_w * c.x / 2.0).floor() as i64 * 2).clamp(0, (src_w as i64 - crop_w).max(0));
-            let crop_y = ((src_h * c.y / 2.0).floor() as i64 * 2).clamp(0, (src_h as i64 - crop_h).max(0));
-            filters.push(format!("crop={}:{}:{}:{}", crop_w, crop_h, crop_x, crop_y));
-        } else {
-            let pan = settings.crop_position.clamp(0.0, 100.0);
-            let target_ratio = if settings.aspect_ratio_crop == "1:1" {
-                1.0
-            } else if settings.aspect_ratio_crop == "4:5" {
-                4.0 / 5.0
-            } else {
-                9.0 / 16.0
-            };
-            let src_ratio = src_w / src_h;
-            let (crop_w, crop_h, crop_x, crop_y) = if src_ratio > target_ratio {
-                let ch = src_h as i64;
-                let cw = ((src_h * target_ratio) / 2.0).floor() as i64 * 2;
-                let slack_x = (src_w as i64 - cw).max(0);
-                let cx = ((slack_x as f64 * (pan / 100.0)) / 2.0).floor() as i64 * 2;
-                let cy = 0;
-                (cw, ch, cx, cy)
-            } else {
-                let cw = src_w as i64;
-                let ch = ((src_w / target_ratio) / 2.0).floor() as i64 * 2;
-                let slack_y = (src_h as i64 - ch).max(0);
-                let cx = 0;
-                let cy = ((slack_y as f64 / 2.0) / 2.0).floor() as i64 * 2;
-                (cw, ch, cx, cy)
-            };
-            let crop_w = crop_w.clamp(2, src_w as i64);
-            let crop_h = crop_h.clamp(2, src_h as i64);
-            let crop_x = crop_x.clamp(0, (src_w as i64 - crop_w).max(0));
-            let crop_y = crop_y.clamp(0, (src_h as i64 - crop_h).max(0));
-            filters.push(format!("crop={}:{}:{}:{}", crop_w, crop_h, crop_x, crop_y));
-        }
+    if has_crop(settings) {
+        let frame = output_frame(settings, metadata);
+        filters.push(format!("crop={}:{}:{}:{}", frame.width, frame.height, frame.x, frame.y));
     }
     filters
+}
+
+fn filter_path(path: &str) -> String {
+    path.replace('\\', "/").chars().fold(String::new(), |mut text, c| {
+        match c {
+            ':' => text.push_str("\\\\:"),
+            '\'' => text.push_str("\\\\\\'"),
+            ',' | ';' | '[' | ']' => text.extend(['\\', c]),
+            _ => text.push(c),
+        }
+        text
+    })
+}
+
+fn overlay_filter(picture: &str, colors: &crate::media::video_colors::VideoColors, pix_fmt: &str) -> String {
+    use crate::media::video_colors::Hdr;
+    let main = blur_pix_fmt(pix_fmt).replace("gbrp", "yuv444p");
+    let layer = main.replace("yuv", "yuva");
+    let kind = main.trim_end_matches("le").replace("p10", "#").replace('p', "").replace('#', "p10");
+    let light = match colors.hdr {
+        Some(Hdr::Pq) => Some(
+            "st(0,pow(203/10000*pow(val/maxval,2.2),0.1593017578125));\
+             maxval*pow((0.8359375+18.8515625*ld(0))/(1+18.6875*ld(0)),78.84375)",
+        ),
+        Some(Hdr::Hlg) => Some(
+            "st(0,0.265*pow(val/maxval,2.2));\
+             maxval*if(lte(ld(0),1/12),sqrt(3*ld(0)),0.17883277*log(12*ld(0)-0.28466892)+0.55991073)",
+        ),
+        None => None,
+    };
+    let light = light.map_or(String::new(), |light| {
+        format!(
+            "format=gbrap12le,colorchannelmixer=0.6274:0.3293:0.0433:0:0.0691:0.9195:0.0114:0:0.0164:0.0880:0.8956,\
+             lutrgb=r='{light}':g='{light}':b='{light}',"
+        )
+    });
+    let matrix = if colors.matrix == "auto" { "bt709" } else { colors.matrix };
+    let range = if colors.full_range { "pc" } else { "tv" };
+    let same_colors = colors.matrix_tag_filter().map_or(String::new(), |tag| format!(",{tag}"));
+    format!(
+        "format={main}{same_colors}[under];movie=filename={},{light}scale=out_color_matrix={matrix}:out_range={range}:flags=bicubic+accurate_rnd+full_chroma_int,\
+         format={layer}{same_colors}[over];[under][over]overlay=0:0:format={kind}",
+        filter_path(picture)
+    )
 }
 
 pub fn find_black_borders(settings: &mut crate::state::ExportSettings, source_file: &str, metadata: &VideoMetadata) -> bool {
@@ -3217,6 +3272,13 @@ where
     use crate::components::export_panel::resolve_filename_pattern;
     use std::path::Path;
 
+    if settings.multi_cut_mode != "chapters" {
+        let is_ready = |s: &crate::state::Segment| s.overlay_picture.as_ref().is_some_and(|p| Path::new(p).is_file());
+        if let Some(clip) = segments.iter().find(|s| s.has_overlay() && !is_ready(s)) {
+            return Err(format!("The overlay of \"{}\" is missing. Open the project and start the export again.", clip.name));
+        }
+    }
+
     let times: Vec<(f64, f64)> = segments
         .iter()
         .flat_map(|s| [(s.start, s.end), (s.start, s.loop_end.unwrap_or(s.end))])
@@ -3242,7 +3304,7 @@ where
     if find_black_borders(&mut settings, source_file, metadata) {
         settings.mode = "accurate".to_string();
     }
-    if segments.iter().any(|s| s.has_speed() || s.zoomed().is_some() || s.blurred().is_some()) {
+    if segments.iter().any(|s| s.has_speed() || s.zoomed().is_some() || s.blurred().is_some() || s.has_overlay()) {
         settings.mode = "accurate".to_string();
     }
 
@@ -3387,7 +3449,8 @@ where
                            speed: f64,
                            smooth: bool,
                            zoom: Option<crate::state::ClipZoom>,
-                           blur: Option<crate::state::ClipBlur>|
+                           blur: Option<crate::state::ClipBlur>,
+                           overlay_picture: Option<&str>|
      -> Result<(), String> {
         let seg_duration = (end - start).max(0.001);
         let changed_speed = (speed - 1.0).abs() > 0.0005;
@@ -3720,6 +3783,9 @@ where
                 temp_lut_cleanup = lut_file;
             } else if colors.rgb {
                 vf_filters.push(format!("scale=iw:ih{}", colors.scale_options(colors.matrix)));
+            }
+            if let Some(picture) = overlay_picture {
+                vf_filters.push(overlay_filter(picture, &colors, target_pix_fmt.or(src_pix_fmt).unwrap_or("")));
             }
             if !vf_filters.is_empty() || metadata.rotation.rem_euclid(180) == 90 {
                 vf_filters.extend(colors.tag_filter());
@@ -4409,7 +4475,7 @@ where
     let loop_fps = if metadata.fps > 0.0 { metadata.fps } else { 30.0 };
     let cut_clip = |seg: &crate::state::Segment, offset: f64, target: &str| -> Result<(), String> {
         match clip_loop(seg, loop_fps) {
-            None => run_cut_segment(seg.start, seg.end, offset, target, seg.audio_muted, seg.rate(), seg.smooth, seg.zoomed(), seg.blurred()),
+            None => run_cut_segment(seg.start, seg.end, offset, target, seg.audio_muted, seg.rate(), seg.smooth, seg.zoomed(), seg.blurred(), seg.overlay_picture.as_deref()),
             Some((loop_end, total)) => {
                 let base_path = temp_dir.join(format!(
                     "hybridcut_loopbase_{}_{}.{}",
@@ -4418,7 +4484,7 @@ where
                     if matches!(ext.to_ascii_lowercase().as_str(), "ts" | "mts" | "m2ts") { "mkv" } else { ext }
                 ));
                 let base_str = base_path.to_string_lossy().to_string();
-                let result = run_cut_segment(seg.start, loop_end, offset, &base_str, seg.audio_muted, seg.rate(), seg.smooth, seg.zoomed(), seg.blurred()).and_then(|_| {
+                let result = run_cut_segment(seg.start, loop_end, offset, &base_str, seg.audio_muted, seg.rate(), seg.smooth, seg.zoomed(), seg.blurred(), seg.overlay_picture.as_deref()).and_then(|_| {
                     loop_file_to(
                         &ffmpeg_bin,
                         &base_str,
@@ -4689,6 +4755,87 @@ mod tests {
         for (source, expected) in [("yuvj420p", "yuv420p"), ("p010le", "yuv420p10le"), ("yuv422p10le", "yuv422p10le"), ("bgra", "gbrp"), ("", "yuv420p")] {
             assert_eq!(blur_pix_fmt(source), expected);
         }
+    }
+
+    #[test]
+    fn the_overlay_lands_where_it_was_placed() {
+        let folder = std::env::temp_dir().join(format!("it's a [test], {}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let picture = folder.join("overlay.png");
+        let test_video = get_or_create_test_video();
+        let source = test_video.to_string_lossy().to_string();
+        let meta = crate::components::modals::batch_modal::probe_metadata(&source).unwrap();
+        let mut settings = ExportSettings::default();
+        settings.mode = "smart".to_string();
+        settings.multi_cut_mode = "merge".to_string();
+        settings.output_dir = folder.to_string_lossy().to_string();
+        settings.save_in_source_dir = false;
+        settings.rotate_deg = 90;
+        settings.flip = "horizontal".to_string();
+        settings.aspect_ratio_crop = "1:1".to_string();
+        settings.crop_position = 80.0;
+        let frame = output_frame(&settings, &meta);
+        let (width, height) = (frame.width as u32, frame.height as u32);
+        assert_eq!(width, height);
+        let mut drawn = image::RgbaImage::new(width, height);
+        let block = |x: u32, y: u32| (width / 4..width / 2).contains(&x) && (height / 2..height * 5 / 8).contains(&y);
+        for (x, y, pixel) in drawn.enumerate_pixels_mut() {
+            *pixel = image::Rgba(if block(x, y) { [255, 0, 0, 255] } else { [0, 0, 0, 0] });
+        }
+        drawn.save(&picture).unwrap();
+        let first = Segment::new("seg-1", "Clip 1", 1.0, 3.0, "#14b8a6");
+        let mut second = Segment::new("seg-2", "Clip 2", 4.0, 6.0, "#14b8a6");
+        second.overlay = vec![crate::state::OverlayItem { text: "Hello".to_string(), ..Default::default() }];
+        assert!(execute_cut_job(&settings, &source, &[second.clone()], &meta, |_| {}).is_err());
+        second.overlay_picture = Some(picture.to_string_lossy().to_string());
+        let created = execute_cut_job(&settings, &source, &[first, second], &meta, |_| {}).unwrap();
+        let still = folder.join("still.png");
+        let mut red = Vec::new();
+        for time in ["1", "2.02", "3.9"] {
+            let taken = Command::new(get_ffmpeg_path())
+                .args(["-v", "error", "-y", "-ss", time, "-i", &created[0], "-frames:v", "1"])
+                .arg(&still)
+                .status()
+                .unwrap();
+            assert!(taken.success());
+            let shown = image::open(&still).unwrap().to_rgb8();
+            assert_eq!(shown.dimensions(), (width, height));
+            let is_red = |x: u32, y: u32| matches!(shown.get_pixel(x, y).0, [r, g, b] if r > 235 && g < 25 && b < 25);
+            red.push([
+                is_red(width / 4 + 3, height / 2 + 3),
+                is_red(width / 2 - 4, height * 5 / 8 - 4),
+                is_red(width / 4 - 4, height / 2 + 3) && is_red(width / 2 + 3, height / 2 + 3),
+            ]);
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!(red[0][..2], [false, false]);
+        assert_eq!(red[1..], [[true, true, false], [true, true, false]]);
+    }
+
+    #[test]
+    fn white_text_has_normal_brightness_in_hdr() {
+        use crate::media::video_colors::{Hdr, VideoColors};
+        let picture = std::env::temp_dir().join(format!("overlay_white_{}.png", std::process::id()));
+        image::RgbaImage::from_pixel(64, 64, image::Rgba([255; 4])).save(&picture).unwrap();
+        for (hdr, matrix, pix_fmt, expected) in [
+            (Some(Hdr::Pq), "bt2020", "yuv420p10le", 573),
+            (Some(Hdr::Hlg), "bt2020", "yuv420p10le", 721),
+            (None, "bt709", "yuv420p10le", 940),
+            (None, "auto", "yuv422p10le", 940),
+            (None, "bt709", "gbrp10le", 940),
+        ] {
+            let colors = VideoColors { matrix, tagged: true, hdr, rgb: false, full_range: false };
+            let filter = overlay_filter(&picture.to_string_lossy(), &colors, pix_fmt);
+            let source = format!("color=black:s=64x64:r=1:d=1,format={}", if pix_fmt.starts_with("gbrp") { "yuv444p10le" } else { pix_fmt });
+            let out = Command::new(get_ffmpeg_path())
+                .args(["-v", "error", "-f", "lavfi", "-i", &source, "-vf", &filter, "-frames:v", "1", "-f", "rawvideo", "-"])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            let light = u16::from_le_bytes([out.stdout[4160], out.stdout[4161]]) as i32;
+            assert!((light - expected).abs() <= 4, "{hdr:?} {matrix} {pix_fmt}: {light} instead of {expected}");
+        }
+        let _ = std::fs::remove_file(&picture);
     }
 
     #[test]
