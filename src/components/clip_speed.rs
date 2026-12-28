@@ -10,10 +10,11 @@ const SPEEDS: [f64; 6] = [0.5, 1.0, 1.25, 1.5, 2.0, 4.0];
 pub fn ClipSpeedBox(
     seg: Segment,
     several_clips: bool,
-    on_apply: EventHandler<(f64, bool)>,
+    on_apply: EventHandler<(f64, bool, bool)>,
     on_close: EventHandler<()>,
 ) -> Element {
     let mut all_clips = use_signal(|| false);
+    let mut smooth = use_signal(|| seg.smooth);
     let mut text = use_signal(|| speed_text(seg.rate()));
     let chosen = text
         .read()
@@ -24,13 +25,15 @@ pub fn ClipSpeedBox(
         .ok()
         .filter(|v| (SLOWEST_CLIP..=FASTEST_CLIP).contains(v));
 
+    let changes_speed = chosen.is_some_and(|v| (v - 1.0).abs() > 0.0005);
+
     rsx! {
         form {
             class: "mt-2.5 rounded-lg border border-teal-500/25 bg-teal-500/5 p-2.5 space-y-2",
             onsubmit: move |e: FormEvent| {
                 e.stop_propagation();
                 if let Some(speed) = chosen {
-                    on_apply.call((speed, several_clips && *all_clips.peek()));
+                    on_apply.call((speed, changes_speed && *smooth.peek(), several_clips && *all_clips.peek()));
                 }
             },
             onclick: move |e: MouseEvent| e.stop_propagation(),
@@ -79,6 +82,21 @@ pub fn ClipSpeedBox(
                     disabled: chosen.is_none(),
                     class: "rounded-md bg-[#e2ff22] hover:bg-[#a7cb12] text-black px-2.5 py-1.5 text-[11px] font-bold transition disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer",
                     "OK"
+                }
+            }
+
+            if changes_speed {
+                label { class: "flex items-center gap-1.5 cursor-pointer select-none",
+                    input {
+                        r#type: "checkbox",
+                        checked: *smooth.read(),
+                        onchange: move |_| smooth.toggle(),
+                        class: "accent-teal-500 cursor-pointer shrink-0",
+                    }
+                    span { class: "text-[11px] text-zinc-200", "Smooth motion" }
+                }
+                if *smooth.read() {
+                    p { class: "text-[11px] text-zinc-400", "Visible in the exported file, not in the player. Exporting takes longer." }
                 }
             }
 

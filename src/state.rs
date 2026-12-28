@@ -173,6 +173,8 @@ pub struct Segment {
     #[serde(default = "normal_speed")]
     pub speed: f64,
     #[serde(default)]
+    pub smooth: bool,
+    #[serde(default)]
     pub zoom: Option<ClipZoom>,
 }
 
@@ -253,6 +255,7 @@ impl Segment {
             loop_end: None,
             audio_muted: false,
             speed: 1.0,
+            smooth: false,
             zoom: None,
         }
     }
@@ -1475,6 +1478,9 @@ fn default_theme() -> String {
 fn default_zoom_factor() -> f64 {
     1.0
 }
+fn default_volume() -> f64 {
+    1.0
+}
 fn default_true() -> bool {
     true
 }
@@ -1541,6 +1547,8 @@ pub struct AppSettings {
     pub auto_update: bool,
     #[serde(default = "default_true", alias = "hevcSystemDecoder")]
     pub hevc_system_decoder: bool,
+    #[serde(default = "default_volume")]
+    pub volume: f64,
 }
 
 fn default_snapshot_format() -> String {
@@ -1640,6 +1648,7 @@ impl Default for AppSettings {
             chapter_import: default_chapter_import(),
             auto_update: false,
             hevc_system_decoder: true,
+            volume: default_volume(),
         }
     }
 }
@@ -1661,6 +1670,7 @@ pub fn load_settings() -> AppSettings {
             if s.theme != "light" {
                 s.theme = "dark".to_string();
             }
+            s.volume = s.volume.clamp(0.0, 1.0);
             s
         } else {
             AppSettings::default()

@@ -61,8 +61,8 @@ Made a mistake? Press <kbd>Ctrl</kbd> + <kbd>Z</kbd> to undo.
 ## Export
 
 1. Click **Export**, or press <kbd>Ctrl</kbd> + <kbd>E</kbd>.
-2. Choose a **Cutting Mode**. HybridCut recommends one for your video. [Export modes](export-modes.md) explains the difference.
-3. If you have more than one clip, choose what to make under **Multi-Cut Output**: separate files, one merged file, or both.
+2. If you have more than one clip, choose what to make under **Multi-Cut Output**: separate files, one merged file, or both.
+3. Choose a **Cutting Mode**. HybridCut recommends one for your video. [Export modes](export-modes.md) explains the difference.
 4. Check the name and folder at the bottom, then click **Export**.
 
 The Batch Queue opens and shows the progress. When the export is done, use the icons next to it to play the video or show it in its folder.

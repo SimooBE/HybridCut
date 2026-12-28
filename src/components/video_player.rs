@@ -24,6 +24,7 @@ pub fn VideoPlayer(
     on_set_out: EventHandler<()>,
     on_toggle_mute: EventHandler<()>,
     on_set_volume: EventHandler<f64>,
+    on_save_volume: EventHandler<f64>,
     on_change_rate: EventHandler<f64>,
     on_change_rotate: EventHandler<i32>,
     on_change_crop: EventHandler<String>,
@@ -1061,6 +1062,7 @@ pub fn VideoPlayer(
                                             step: "0.05",
                                             value: if is_muted { "0" } else { "{volume}" },
                                             class: "w-20 h-1.5 bg-zinc-700 rounded-lg appearance-none cursor-pointer accent-teal-400 -rotate-90 origin-center",
+                                            style: "background-image: linear-gradient(rgb(var(--accent-400-rgb)), rgb(var(--accent-400-rgb))); background-size: {vol_display}% 100%; background-repeat: no-repeat;",
                                             onpointerdown: move |_| is_dragging_volume.set(true),
                                             onpointerup: move |_| {
                                                 is_dragging_volume.set(false);
@@ -1071,6 +1073,11 @@ pub fn VideoPlayer(
                                             oninput: move |e| {
                                                 if let Ok(v) = e.value().parse::<f64>() {
                                                     on_set_volume.call(v);
+                                                }
+                                            },
+                                            onchange: move |e| {
+                                                if let Ok(v) = e.value().parse::<f64>() {
+                                                    on_save_volume.call(v);
                                                 }
                                             },
                                         }

@@ -1103,10 +1103,8 @@ pub fn Header(
             }
 
             if let Some(ref meta) = metadata {
-                div { class: "flex items-center gap-2.5 min-w-0 max-w-md", title: "{meta.file_name}",
-                    span { class: "w-1 h-1 rounded-full bg-teal-500 shrink-0" }
+                div { class: "flex items-center min-w-0 max-w-md bg-zinc-950 px-2.5 py-1 rounded-lg border border-zinc-800 select-none", title: "{meta.file_name}",
                     span { class: "text-[13px] font-medium text-zinc-300 truncate", "{meta.file_name}" }
-                    span { class: "w-1 h-1 rounded-full bg-teal-500 shrink-0" }
                 }
             }
 

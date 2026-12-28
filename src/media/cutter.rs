@@ -1878,6 +1878,86 @@ fn frame_rate_text(fps: f64) -> String {
     crate::state::speed_text(if fps.is_finite() && fps > 0.0 { fps } else { 30.0 })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Copies {
+    None,
+    EvenlySpaced(f64),
+    Irregular,
+}
+
+fn find_copies(times: &[f64], expected: usize, frame: f64) -> Copies {
+    let count = times.len();
+    if count < 8 || count as f64 > expected as f64 * 0.97 {
+        return Copies::None;
+    }
+    let middle = (count - 1) as f64 / 2.0;
+    let average = times.iter().sum::<f64>() / count as f64;
+    let (mut above, mut below) = (0.0, 0.0);
+    for (i, time) in times.iter().enumerate() {
+        let from_middle = i as f64 - middle;
+        above += from_middle * (time - average);
+        below += from_middle * from_middle;
+    }
+    let spacing = above / below;
+    let is_even = times
+        .iter()
+        .enumerate()
+        .all(|(i, time)| (time - average - spacing * (i as f64 - middle)).abs() <= frame);
+    if is_even { Copies::EvenlySpaced(spacing) } else { Copies::Irregular }
+}
+
+fn copies_in_clip(source_file: &str, anchor: f64, start: f64, end: f64, fps: f64) -> Copies {
+    let ffmpeg_bin = get_ffmpeg_path();
+    let mut cmd = Command::new(&ffmpeg_bin);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    if let Some(parent) = ffmpeg_bin.parent() {
+        cmd.current_dir(parent);
+    }
+    let filter = format!(
+        "trim=start={start:.6}:end={end:.6},setpts=PTS-STARTPTS,fps={},mpdecimate=max=2,showinfo=checksum=0",
+        frame_rate_text(fps)
+    );
+    let (seek, length) = (format!("{anchor:.6}"), format!("{:.3}", end + 0.5));
+    let Ok(output) = cmd
+        .args(["-hide_banner", "-nostats", "-ss", &seek, "-t", &length, "-i", source_file, "-vf", &filter])
+        .args(["-map", "0:V:0", "-fps_mode", "passthrough", "-f", "null", "-"])
+        .stdin(std::process::Stdio::null())
+        .output()
+    else {
+        return Copies::None;
+    };
+    let times: Vec<f64> = String::from_utf8_lossy(&output.stderr)
+        .lines()
+        .filter_map(|line| line.split("pts_time:").nth(1)?.split_whitespace().next()?.parse().ok())
+        .collect();
+    find_copies(&times, ((end - start) * fps).round() as usize, 1.0 / fps)
+}
+
+fn smooth_filter(speed: f64, rate: &str, duration: f64, copies: Copies) -> String {
+    if speed < 1.9 {
+        let real_pictures = match copies {
+            Copies::None => format!("tpad=stop=4:stop_mode=clone,setpts=PTS/{speed}"),
+            Copies::EvenlySpaced(spacing) => {
+                format!("mpdecimate=max=2,tpad=stop=4:stop_mode=clone,setpts=N*{:.8}/TB", spacing / speed)
+            }
+            Copies::Irregular => format!("tpad=stop=12:stop_mode=clone,mpdecimate=max=2,setpts=PTS/{speed}"),
+        };
+        return format!(
+            "setpts=PTS-STARTPTS,fps={rate},{real_pictures},\
+             minterpolate=fps={rate}:mi_mode=mci:mc_mode=aobmc:me_mode=bilat:me=epzs:vsbmc=0,\
+             trim=end={:.6},fps={rate}",
+            duration - 0.0005
+        );
+    }
+    let between = speed.round() as usize;
+    let weights = format!("1{} 1", " 2".repeat(between - 1));
+    format!("tmix=frames={}:weights={weights},setpts=(PTS-STARTPTS)/{speed},fps={rate}", between + 1)
+}
+
 fn tempo_filter(speed: f64) -> String {
     let mut left = speed;
     let mut steps = Vec::new();
@@ -3237,6 +3317,7 @@ where
                            target_path: &str,
                            seg_muted: bool,
                            speed: f64,
+                           smooth: bool,
                            zoom: Option<crate::state::ClipZoom>|
      -> Result<(), String> {
         let seg_duration = (end - start).max(0.001);
@@ -3533,10 +3614,18 @@ where
             let mut vf_filters: Vec<String> = Vec::new();
             let mut temp_lut_cleanup: Option<PathBuf> = None;
             if changed_speed {
-                vf_filters.push(format!(
-                    "trim=start={fine_offset:.6}:end={last:.6},setpts=(PTS-STARTPTS)/{speed},fps={}",
-                    frame_rate_text(metadata.fps)
-                ));
+                let rate = frame_rate_text(metadata.fps);
+                vf_filters.push(format!("trim=start={fine_offset:.6}:end={last:.6}"));
+                vf_filters.push(if smooth {
+                    let copies = if speed < 1.9 {
+                        copies_in_clip(source_file, anchor, fine_offset, last, metadata.fps)
+                    } else {
+                        Copies::None
+                    };
+                    smooth_filter(speed, &rate, out_duration, copies)
+                } else {
+                    format!("setpts=(PTS-STARTPTS)/{speed},fps={rate}")
+                });
             } else if start < 10.0 && shown_frame_time(source_file, start).is_some_and(|first| first > start + 0.001) {
                 vf_filters.push(format!("settb=AVTB,trim=end={:.6}", fine_offset + seg_duration - 0.0005));
             }
@@ -4250,7 +4339,7 @@ where
     let loop_fps = if metadata.fps > 0.0 { metadata.fps } else { 30.0 };
     let cut_clip = |seg: &crate::state::Segment, offset: f64, target: &str| -> Result<(), String> {
         match clip_loop(seg, loop_fps) {
-            None => run_cut_segment(seg.start, seg.end, offset, target, seg.audio_muted, seg.rate(), seg.zoomed()),
+            None => run_cut_segment(seg.start, seg.end, offset, target, seg.audio_muted, seg.rate(), seg.smooth, seg.zoomed()),
             Some((loop_end, total)) => {
                 let base_path = temp_dir.join(format!(
                     "hybridcut_loopbase_{}_{}.{}",
@@ -4259,7 +4348,7 @@ where
                     if matches!(ext.to_ascii_lowercase().as_str(), "ts" | "mts" | "m2ts") { "mkv" } else { ext }
                 ));
                 let base_str = base_path.to_string_lossy().to_string();
-                let result = run_cut_segment(seg.start, loop_end, offset, &base_str, seg.audio_muted, seg.rate(), seg.zoomed()).and_then(|_| {
+                let result = run_cut_segment(seg.start, loop_end, offset, &base_str, seg.audio_muted, seg.rate(), seg.smooth, seg.zoomed()).and_then(|_| {
                     loop_file_to(
                         &ffmpeg_bin,
                         &base_str,
@@ -4506,6 +4595,19 @@ mod tests {
     }
 
     #[test]
+    fn copied_pictures_are_found() {
+        let every_fifth: Vec<f64> = (0..60).filter(|i| i % 5 != 3).map(|i| i as f64 / 30.0).collect();
+        match find_copies(&every_fifth, 60, 1.0 / 30.0) {
+            Copies::EvenlySpaced(spacing) => assert!((spacing - 1.0 / 24.0).abs() < 0.0005, "{spacing}"),
+            other => panic!("{other:?}"),
+        }
+        let all: Vec<f64> = (0..60).map(|i| i as f64 / 30.0).collect();
+        assert_eq!(find_copies(&all, 60, 1.0 / 30.0), Copies::None);
+        let with_a_pause: Vec<f64> = (0..90).filter(|i| *i < 30 || *i > 60 || i % 3 == 0).map(|i| i as f64 / 30.0).collect();
+        assert_eq!(find_copies(&with_a_pause, 90, 1.0 / 30.0), Copies::Irregular);
+    }
+
+    #[test]
     fn a_faster_clip_is_shorter() {
         let test_video = get_or_create_test_video();
         let source = test_video.to_string_lossy().to_string();
@@ -4516,11 +4618,14 @@ mod tests {
         settings.save_in_source_dir = false;
         settings.output_filename_pattern = format!("test_speed_{}", std::process::id());
         let mut clip = Segment::new("seg-1", "Clip 1", 1.0, 9.0, "#14b8a6");
-        clip.speed = 4.0;
-        let created = execute_cut_job(&settings, &source, &[clip], &meta, |_| {}).unwrap();
-        let length = crate::media::probe::probe_video(&created[0]).unwrap().duration;
-        let _ = std::fs::remove_file(&created[0]);
-        assert!((length - 2.0).abs() < 0.1, "the clip is {length} seconds long");
+        for (speed, smooth, expected) in [(4.0, false, 2.0), (4.0, true, 2.0), (1.25, true, 6.4), (0.5, true, 16.0)] {
+            clip.speed = speed;
+            clip.smooth = smooth;
+            let created = execute_cut_job(&settings, &source, &[clip.clone()], &meta, |_| {}).unwrap();
+            let length = crate::media::probe::probe_video(&created[0]).unwrap().duration;
+            let _ = std::fs::remove_file(&created[0]);
+            assert!((length - expected).abs() < 0.1, "{speed}x: the clip is {length} seconds long");
+        }
     }
 
     #[test]

@@ -303,12 +303,6 @@ pub fn ExportModal(
     recent_job: Option<CutJob>,
     segment_count: usize,
     segments: Vec<Segment>,
-    #[props(default)]
-    selected_segment_ids: Vec<String>,
-    #[props(default)]
-    export_selected_only: bool,
-    #[props(default)]
-    on_toggle_selected_only: EventHandler<bool>,
     current_time: f64,
     rotate_deg: i32,
     crop_mode: String,
@@ -342,27 +336,6 @@ pub fn ExportModal(
         .to_string_lossy()
         .to_string();
 
-    let selected_segments: Vec<Segment> = segments
-        .iter()
-        .filter(|s| selected_segment_ids.contains(&s.id))
-        .cloned()
-        .collect();
-    let total_clip_count = segments.len();
-    let selected_clip_count = selected_segments.len();
-    let can_export_selected_only =
-        total_clip_count > 1 && selected_clip_count >= 1 && selected_clip_count < total_clip_count;
-    let effective_selected_only = export_selected_only && can_export_selected_only;
-    let active_segments: &[Segment] = if effective_selected_only {
-        &selected_segments
-    } else {
-        &segments
-    };
-    let effective_segment_count = if effective_selected_only {
-        selected_clip_count
-    } else {
-        segment_count
-    };
-
     let thumb_path_opt = settings.thumbnail_image_path.clone();
     use_effect(use_reactive(&thumb_path_opt, move |path_opt| {
         if let Some(path) = path_opt {
@@ -376,7 +349,7 @@ pub fn ExportModal(
         }
     }));
 
-    let reencode_reasons = reencode_reasons_for(&meta, &settings, &crop_mode, active_segments);
+    let reencode_reasons = reencode_reasons_for(&meta, &settings, &crop_mode, &segments);
     let is_reencode_required = !reencode_reasons.is_empty();
     let reencode_verb = if reencode_reasons.len() == 1 {
         "requires"
@@ -417,14 +390,14 @@ pub fn ExportModal(
                 .iter()
                 .any(|&kf| (kf - t).abs() <= keyframe_tolerance)
     };
-    let all_cuts_on_keyframes = !active_segments.is_empty()
-        && active_segments
+    let all_cuts_on_keyframes = !segments.is_empty()
+        && segments
             .iter()
             .all(|s| is_safe_boundary(s.start) && is_safe_boundary(s.end));
-    let has_user_cuts = active_segments.len() > 1
-        || (active_segments.len() == 1
-            && (active_segments[0].start > keyframe_tolerance
-                || active_segments[0].end < meta.duration - keyframe_tolerance));
+    let has_user_cuts = segments.len() > 1
+        || (segments.len() == 1
+            && (segments[0].start > keyframe_tolerance
+                || segments[0].end < meta.duration - keyframe_tolerance));
 
     let (rec_mode, rec_text) = if is_reencode_required {
         (
@@ -537,7 +510,7 @@ pub fn ExportModal(
         &settings.output_container
     };
     let is_separate_mode = matches!(settings.multi_cut_mode.as_str(), "separate" | "separate_merge");
-    let first_seg = active_segments.first();
+    let first_seg = segments.first();
     let first_range = first_seg.map(|s| (s.start, s.end));
     let first_clip_name = first_seg.map(|s| s.name.as_str());
     let use_clip_name_preview = is_separate_mode && settings.use_clip_names;
@@ -545,7 +518,7 @@ pub fn ExportModal(
         DEFAULT_OUTPUT_NAME,
         &meta.file_name,
         0,
-        effective_segment_count,
+        segment_count,
         first_range,
         first_clip_name,
         use_clip_name_preview,
@@ -563,7 +536,7 @@ pub fn ExportModal(
             &settings.output_filename_pattern,
             &meta.file_name,
             0,
-            effective_segment_count,
+            segment_count,
             first_range,
             first_clip_name,
             use_clip_name_preview,
@@ -630,7 +603,7 @@ pub fn ExportModal(
         "w-3.5 h-3.5 transition-transform duration-200"
     };
 
-    let footer_clip_label = if effective_segment_count == 1 { "clip" } else { "clips" };
+    let footer_clip_label = if segment_count == 1 { "clip" } else { "clips" };
     let footer_mode_desc = match settings.mode.as_str() {
         "fast" => "Lossless stream copy",
         "smart" => "Smart frame-accurate export",
@@ -653,7 +626,7 @@ pub fn ExportModal(
         && settings.target_size_enabled
         && settings.target_size_mb > 0.0
     {
-        if effective_segment_count > 1 && current_multi_cut == "separate" {
+        if segment_count > 1 && current_multi_cut == "separate" {
             Some(format!("Target ≤ {:.0} MB each", settings.target_size_mb))
         } else {
             Some(format!("Target ≤ {:.0} MB", settings.target_size_mb))
@@ -665,14 +638,14 @@ pub fn ExportModal(
         if current_multi_cut == "chapters" {
             Some(format!("Est. ~{}", format_est_bytes(meta.file_size)))
         } else {
-            let total_cut_secs: f64 = if active_segments.is_empty() {
+            let total_cut_secs: f64 = if segments.is_empty() {
                 meta.duration
             } else {
-                active_segments.iter().map(|s| s.output_duration()).sum::<f64>()
+                segments.iter().map(|s| s.output_duration()).sum::<f64>()
             };
             let est_bytes =
                 ((total_cut_secs / meta.duration).clamp(0.0, 1.0) * meta.file_size as f64).round() as u64;
-            if effective_segment_count > 1 && current_multi_cut == "separate" {
+            if segment_count > 1 && current_multi_cut == "separate" {
                 Some(format!("Est. ~{} total", format_est_bytes(est_bytes)))
             } else {
                 Some(format!("Est. ~{}", format_est_bytes(est_bytes)))
@@ -681,10 +654,9 @@ pub fn ExportModal(
     } else {
         None
     };
-    let footer_scope_tag = if effective_selected_only { " selected" } else { "" };
     let footer_summary = match footer_est_size {
-        Some(ref est) => format!("{}{} {} · {} · {}", effective_segment_count, footer_scope_tag, footer_clip_label, footer_mode_desc, est),
-        None => format!("{}{} {} · {}", effective_segment_count, footer_scope_tag, footer_clip_label, footer_mode_desc),
+        Some(ref est) => format!("{} {} · {} · {}", segment_count, footer_clip_label, footer_mode_desc, est),
+        None => format!("{} {} · {}", segment_count, footer_clip_label, footer_mode_desc),
     };
     let recent_job_failed = recent_job.as_ref().map(|j| j.status == "failed").unwrap_or(false);
     let recent_job_error_msg = recent_job
@@ -840,6 +812,80 @@ pub fn ExportModal(
 
                 div { class: "flex-1 overflow-y-auto p-0 grid grid-cols-1 md:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] text-xs",
                     div { class: "p-6 space-y-5 bg-[#15161a] border-b md:border-b-0 md:border-r border-zinc-800 min-w-0",
+                        div { class: "space-y-2.5",
+                            label { class: "block text-[12px] font-semibold text-zinc-100", "Multi-Cut Output" }
+
+                            select {
+                                value: "{settings.multi_cut_mode}",
+                                onchange: {
+                                    let mut s = settings.clone();
+                                    move |e: Event<FormData>| {
+                                        s.multi_cut_mode = e.value();
+                                        on_change_settings.call(s.clone());
+                                    }
+                                },
+                                class: "w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-zinc-200 text-xs focus:outline-none focus:border-teal-500 cursor-pointer",
+                                for (val, lbl) in [("separate", "Separate files"), ("merge", "Merge into one file"), ("separate_merge", "Separate files + merged file"), ("chapters", "Clips to chapters (no cutting)")] {
+                                    option { value: "{val}", selected: current_multi_cut == val, "{lbl}" }
+                                }
+                            }
+
+                            div {
+                                if current_multi_cut == "separate" {
+                                    p { class: "text-[11px] text-zinc-500", "One file per clip." }
+                                } else if current_multi_cut == "merge" {
+                                    p { class: "text-[11px] text-zinc-500", "All clips joined into one file, in order." }
+                                } else if current_multi_cut == "separate_merge" {
+                                    p { class: "text-[11px] text-zinc-500", "One file per clip, plus one merged file." }
+                                } else {
+                                    p { class: "text-[11px] text-zinc-500", "The full video is kept; clips become chapters." }
+                                }
+                            }
+
+                            if is_separate_mode {
+                                div { class: "space-y-1.5 pt-1",
+                                    label { class: "flex items-center gap-2 cursor-pointer text-zinc-300 select-none",
+                                        input {
+                                            r#type: "checkbox",
+                                            checked: settings.use_clip_names,
+                                            onchange: {
+                                                let mut s = settings.clone();
+                                                move |e: Event<FormData>| {
+                                                    s.use_clip_names = e.value() == "true";
+                                                    on_change_settings.call(s.clone());
+                                                }
+                                            },
+                                            class: "rounded accent-teal-500 w-3.5 h-3.5 cursor-pointer",
+                                        }
+                                        span { class: "text-[11px] text-zinc-300", "Use clip names in filenames" }
+                                    }
+
+                                    label { class: "flex items-center gap-2 cursor-pointer text-zinc-300 select-none",
+                                        input {
+                                            r#type: "checkbox",
+                                            checked: settings.separate_in_subfolder,
+                                            onchange: {
+                                                let mut s = settings.clone();
+                                                move |e: Event<FormData>| {
+                                                    s.separate_in_subfolder = e.value() == "true";
+                                                    on_change_settings.call(s.clone());
+                                                }
+                                            },
+                                            class: "rounded accent-teal-500 w-3.5 h-3.5 cursor-pointer",
+                                        }
+                                        span { class: "text-[11px] text-zinc-300 truncate",
+                                            "Save clips in a subfolder"
+                                            if settings.separate_in_subfolder {
+                                                span { class: "text-zinc-500 font-mono ml-1.5", "({clips_subfolder_preview})" }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        div { class: "border-t border-zinc-800" }
+
                         div {
                             label { class: "block text-[12px] font-semibold text-zinc-100 mb-2.5", "Cutting Mode" }
                             div { class: "grid grid-cols-1 sm:grid-cols-3 gap-2.5",
@@ -1143,12 +1189,12 @@ pub fn ExportModal(
                                         }
                                     } else {
                                         {
-                                            let eff_dur: f64 = if active_segments.is_empty() {
+                                            let eff_dur: f64 = if segments.is_empty() {
                                                 meta.duration.max(0.5)
                                             } else if settings.multi_cut_mode == "merge" || settings.multi_cut_mode == "separate_merge" {
-                                                active_segments.iter().map(|seg| seg.output_duration()).sum::<f64>().max(0.5)
+                                                segments.iter().map(|seg| seg.output_duration()).sum::<f64>().max(0.5)
                                             } else {
-                                                active_segments.iter().map(|seg| seg.output_duration()).fold(0.0f64, f64::max).max(0.5)
+                                                segments.iter().map(|seg| seg.output_duration()).fold(0.0f64, f64::max).max(0.5)
                                             };
                                             let eff_audio_kbps = if settings.audio_action == "mute" || !meta.has_audio {
                                                 0.0
@@ -1772,108 +1818,6 @@ pub fn ExportModal(
                                 }
                             }
                         }
-
-                        div { class: "border-t border-zinc-800" }
-
-                        div { class: "space-y-2.5",
-                            div { class: "flex items-center justify-between gap-2 flex-wrap",
-                                label { class: "text-[12px] font-semibold text-zinc-100 flex items-center gap-1.5",
-                                    span { "Multi-Cut Output" }
-                                }
-                                if can_export_selected_only {
-                                    div { class: "inline-flex items-center gap-1",
-                                        button {
-                                            r#type: "button",
-                                            class: if !effective_selected_only {
-                                                "px-2.5 py-1 rounded-md text-[11px] font-semibold bg-teal-500/20 text-teal-300 border border-teal-500/50 transition cursor-pointer"
-                                            } else {
-                                                "px-2.5 py-1 rounded-md text-[11px] bg-zinc-950 text-zinc-300 border border-zinc-700 hover:bg-zinc-800 transition cursor-pointer"
-                                            },
-                                            onclick: move |_| on_toggle_selected_only.call(false),
-                                            "All clips ({total_clip_count})"
-                                        }
-                                        button {
-                                            r#type: "button",
-                                            class: if effective_selected_only {
-                                                "px-2.5 py-1 rounded-md text-[11px] font-semibold bg-teal-500/20 text-teal-300 border border-teal-500/50 transition cursor-pointer"
-                                            } else {
-                                                "px-2.5 py-1 rounded-md text-[11px] bg-zinc-950 text-zinc-300 border border-zinc-700 hover:bg-zinc-800 transition cursor-pointer"
-                                            },
-                                            onclick: move |_| on_toggle_selected_only.call(true),
-                                            "Selected only ({selected_clip_count})"
-                                        }
-                                    }
-                                }
-                            }
-
-                            select {
-                                value: "{settings.multi_cut_mode}",
-                                onchange: {
-                                    let mut s = settings.clone();
-                                    move |e: Event<FormData>| {
-                                        s.multi_cut_mode = e.value();
-                                        on_change_settings.call(s.clone());
-                                    }
-                                },
-                                class: "w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-zinc-200 text-xs focus:outline-none focus:border-teal-500 cursor-pointer",
-                                for (val, lbl) in [("separate", "Separate files"), ("merge", "Merge into one file"), ("separate_merge", "Separate files + merged file"), ("chapters", "Clips to chapters (no cutting)")] {
-                                    option { value: "{val}", selected: current_multi_cut == val, "{lbl}" }
-                                }
-                            }
-
-                            div {
-                                if current_multi_cut == "separate" {
-                                    p { class: "text-[11px] text-zinc-500", "One file per clip." }
-                                } else if current_multi_cut == "merge" {
-                                    p { class: "text-[11px] text-zinc-500", "All clips joined into one file, in order." }
-                                } else if current_multi_cut == "separate_merge" {
-                                    p { class: "text-[11px] text-zinc-500", "One file per clip, plus one merged file." }
-                                } else {
-                                    p { class: "text-[11px] text-zinc-500", "The full video is kept; clips become chapters." }
-                                }
-                            }
-
-                            if is_separate_mode {
-                                div { class: "space-y-1.5 pt-1",
-                                    label { class: "flex items-center gap-2 cursor-pointer text-zinc-300 select-none",
-                                        input {
-                                            r#type: "checkbox",
-                                            checked: settings.use_clip_names,
-                                            onchange: {
-                                                let mut s = settings.clone();
-                                                move |e: Event<FormData>| {
-                                                    s.use_clip_names = e.value() == "true";
-                                                    on_change_settings.call(s.clone());
-                                                }
-                                            },
-                                            class: "rounded accent-teal-500 w-3.5 h-3.5 cursor-pointer",
-                                        }
-                                        span { class: "text-[11px] text-zinc-300", "Use clip names in filenames" }
-                                    }
-
-                                    label { class: "flex items-center gap-2 cursor-pointer text-zinc-300 select-none",
-                                        input {
-                                            r#type: "checkbox",
-                                            checked: settings.separate_in_subfolder,
-                                            onchange: {
-                                                let mut s = settings.clone();
-                                                move |e: Event<FormData>| {
-                                                    s.separate_in_subfolder = e.value() == "true";
-                                                    on_change_settings.call(s.clone());
-                                                }
-                                            },
-                                            class: "rounded accent-teal-500 w-3.5 h-3.5 cursor-pointer",
-                                        }
-                                        span { class: "text-[11px] text-zinc-300 truncate",
-                                            "Save clips in a subfolder"
-                                            if settings.separate_in_subfolder {
-                                                span { class: "text-zinc-500 font-mono ml-1.5", "({clips_subfolder_preview})" }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
                     }
 
                     div { class: "p-6 space-y-5 min-w-0",
@@ -2114,12 +2058,12 @@ pub fn ExportModal(
                                         "Leave empty to use the default name."
                                     }
                                 }
-                                if (is_separate_mode && effective_segment_count > 1) || current_multi_cut == "chapters" || (current_multi_cut == "merge" && effective_segment_count > 1) {
-                                    if is_separate_mode && effective_segment_count > 1 {
-                                        span { class: "text-zinc-500 shrink-0", "+{effective_segment_count - 1} clips" }
+                                if (is_separate_mode && segment_count > 1) || current_multi_cut == "chapters" || (current_multi_cut == "merge" && segment_count > 1) {
+                                    if is_separate_mode && segment_count > 1 {
+                                        span { class: "text-zinc-500 shrink-0", "+{segment_count - 1} clips" }
                                     } else if current_multi_cut == "chapters" {
-                                        span { class: "text-zinc-500 shrink-0", "{effective_segment_count} chapters" }
-                                    } else if current_multi_cut == "merge" && effective_segment_count > 1 {
+                                        span { class: "text-zinc-500 shrink-0", "{segment_count} chapters" }
+                                    } else if current_multi_cut == "merge" && segment_count > 1 {
                                         span { class: "text-zinc-500 shrink-0", "merged" }
                                     }
                                 }

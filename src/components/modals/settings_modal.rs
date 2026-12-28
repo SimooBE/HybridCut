@@ -119,6 +119,7 @@ pub fn SettingsModal(
     };
 
     let own_languages = settings.own_languages.clone();
+    let volume = settings.volume;
     let on_handle_save = move |_| {
         let new_s = AppSettings {
             theme: theme.read().clone(),
@@ -145,6 +146,7 @@ pub fn SettingsModal(
             chapter_import: chapter_import.read().clone(),
             auto_update: *auto_update.read(),
             hevc_system_decoder: *hevc_system_decoder.read(),
+            volume,
         };
 
         on_save.call(new_s);

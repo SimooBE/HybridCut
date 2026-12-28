@@ -1232,6 +1232,7 @@ fn create_cut_job_from_state(
             loop_end: None,
             audio_muted: false,
             speed: 1.0,
+            smooth: false,
             zoom: None,
         }]
     } else {
@@ -1497,8 +1498,6 @@ pub fn App() -> Element {
     let mut metadata = use_signal(|| None::<VideoMetadata>);
     let mut current_time = use_signal(|| 0.0f64);
     let mut is_playing = use_signal(|| false);
-    let mut volume = use_signal(|| 1.0f64);
-    let mut is_muted = use_signal(|| false);
     let mut playback_rate = use_signal(|| 1.0f64);
     let mut rotate_deg = use_signal(|| 0i32);
     let mut flip_mode = use_signal(|| "none".to_string());
@@ -1518,6 +1517,8 @@ pub fn App() -> Element {
     let mut clip_clipboard = use_signal(Vec::<Segment>::new);
 
     let mut app_settings = use_signal(crate::state::load_settings);
+    let mut volume = use_signal(|| app_settings.peek().volume);
+    let mut is_muted = use_signal(|| *volume.peek() == 0.0);
     use_effect(move || {
         let pairs = shortcut_pairs(&CUSTOM_SHORTCUTS.read());
         let _ = dioxus::document::eval(&format!(
@@ -1542,12 +1543,6 @@ pub fn App() -> Element {
     let recent_cut_job = use_signal(|| None::<CutJob>);
     let mut is_exporting = use_signal(|| false);
     let mut active_modal = use_signal(|| ModalType::None);
-    let mut export_selected_only = use_signal(|| false);
-    use_effect(move || {
-        if *active_modal.read() != ModalType::Export && *export_selected_only.read() {
-            export_selected_only.set(false);
-        }
-    });
     let mut update_dialog = use_signal(|| None::<Option<crate::updater::UpdateInfo>>);
     let mut show_report_problem = use_signal(|| false);
 
@@ -2760,6 +2755,7 @@ pub fn App() -> Element {
                 &part2_color,
             );
             part2.speed = target.speed;
+            part2.smooth = target.smooth;
             part2.zoom = target.zoom;
             part2.audio_muted = target.audio_muted;
 
@@ -3320,15 +3316,16 @@ pub fn App() -> Element {
         is_dirty.set(true);
     };
 
-    let on_set_speed = move |(id, speed): (Option<String>, f64)| {
+    let on_set_speed = move |(id, speed, smooth): (Option<String>, f64, bool)| {
         let mut segs = segments.read().clone();
         let wanted = |s: &Segment| id.as_ref().is_none_or(|id| s.id == *id);
-        if !segs.iter().any(|s| wanted(s) && s.speed != speed) {
+        if !segs.iter().any(|s| wanted(s) && (s.speed != speed || s.smooth != smooth)) {
             return;
         }
         record_history_fn(segments, history_past, history_future);
         for s in segs.iter_mut().filter(|s| wanted(s)) {
             s.speed = speed;
+            s.smooth = smooth;
         }
         segments.set(segs);
         is_dirty.set(true);
@@ -3681,20 +3678,7 @@ pub fn App() -> Element {
 
     let on_add_to_queue = move |_| {
         if let Some(ref meta) = *metadata.read() {
-            let all_segs = segments.read().clone();
-            let segs = if *export_selected_only.read() {
-                let sel_ids = selected_segment_ids.read().clone();
-                let act_id = active_segment_id.read().clone();
-                let filtered: Vec<Segment> = all_segs
-                    .iter()
-                    .filter(|s| sel_ids.contains(&s.id) || act_id.as_deref() == Some(s.id.as_str()))
-                    .cloned()
-                    .collect();
-                if filtered.is_empty() { all_segs } else { filtered }
-            } else {
-                all_segs
-            };
-            export_selected_only.set(false);
+            let segs = segments.read().clone();
             let mut s_read = export_settings.read().clone();
             s_read.rotate_deg = *rotate_deg.read();
             s_read.flip = flip_mode.read().clone();
@@ -3926,20 +3910,7 @@ pub fn App() -> Element {
 
     let on_start_export = move |_| {
         if let Some(ref meta) = *metadata.read() {
-            let all_segs = segments.read().clone();
-            let segs = if *export_selected_only.read() {
-                let sel_ids = selected_segment_ids.read().clone();
-                let act_id = active_segment_id.read().clone();
-                let filtered: Vec<Segment> = all_segs
-                    .iter()
-                    .filter(|s| sel_ids.contains(&s.id) || act_id.as_deref() == Some(s.id.as_str()))
-                    .cloned()
-                    .collect();
-                if filtered.is_empty() { all_segs } else { filtered }
-            } else {
-                all_segs
-            };
-            export_selected_only.set(false);
+            let segs = segments.read().clone();
             let mut s_read = export_settings.read().clone();
             s_read.rotate_deg = *rotate_deg.read();
             s_read.flip = flip_mode.read().clone();
@@ -4773,6 +4744,12 @@ pub fn App() -> Element {
                                     );
                                     let _ = eval(&js);
                                 },
+                                on_save_volume: move |v: f64| {
+                                    let mut s = app_settings.read().clone();
+                                    s.volume = (v * 100.0).round() / 100.0;
+                                    crate::state::save_settings(&s);
+                                    app_settings.set(s);
+                                },
                                 on_change_rate: move |r| {
                                     playback_rate.set(r);
                                     let js = format!(
@@ -5030,17 +5007,6 @@ pub fn App() -> Element {
                     recent_job: recent_cut_job.read().clone(),
                     segment_count: segments.read().len(),
                     segments: segments.read().clone(),
-                    selected_segment_ids: {
-                        let mut ids = selected_segment_ids.read().clone();
-                        if let Some(ref act) = *active_segment_id.read() {
-                            if !ids.contains(act) {
-                                ids.push(act.clone());
-                            }
-                        }
-                        ids
-                    },
-                    export_selected_only: *export_selected_only.read(),
-                    on_toggle_selected_only: move |v: bool| export_selected_only.set(v),
                     current_time: *current_time.read(),
                     rotate_deg: *rotate_deg.read(),
                     crop_mode: crop_mode.read().clone(),

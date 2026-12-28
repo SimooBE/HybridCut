@@ -51,7 +51,7 @@ fn CutCard(
     on_update_name: EventHandler<(String, String)>,
     on_update_color: EventHandler<(String, String)>,
     on_toggle_audio_muted: EventHandler<String>,
-    on_set_speed: EventHandler<(Option<String>, f64)>,
+    on_set_speed: EventHandler<(Option<String>, f64, bool)>,
     mut speed_segment_id: Signal<Option<String>>,
     on_set_zoom: EventHandler<(Vec<String>, Option<crate::state::ClipZoom>)>,
     mut zoom_segment_id: Signal<Option<String>>,
@@ -516,8 +516,8 @@ fn CutCard(
                     several_clips: can_delete,
                     on_apply: {
                         let s_id = seg_id.clone();
-                        move |(speed, all_clips): (f64, bool)| {
-                            on_set_speed.call((if all_clips { None } else { Some(s_id.clone()) }, speed));
+                        move |(speed, smooth, all_clips): (f64, bool, bool)| {
+                            on_set_speed.call((if all_clips { None } else { Some(s_id.clone()) }, speed, smooth));
                             speed_segment_id.set(None);
                         }
                     },
@@ -714,7 +714,7 @@ pub fn CutList(
     #[props(default)]
     on_toggle_audio_muted: EventHandler<String>,
     #[props(default)]
-    on_set_speed: EventHandler<(Option<String>, f64)>,
+    on_set_speed: EventHandler<(Option<String>, f64, bool)>,
     #[props(default)]
     on_set_zoom: EventHandler<(Vec<String>, Option<crate::state::ClipZoom>)>,
     #[props(default)]
