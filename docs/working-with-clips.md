@@ -20,7 +20,8 @@ Click a clip to work on it. The playhead jumps to its first frame. Double-click 
 | **6** | Jump | Go to the start of the clip |
 | **7** | Sound | Mute only this clip |
 | **8** | Speed | [Make the clip faster or slower](#make-a-clip-faster-or-slower) |
-| **9** | Delete | Remove the clip from the list. Your video file is not touched. |
+| **9** | Zoom | [Zoom in on a part of the picture](#zoom-in-on-a-part-of-the-picture) |
+| **10** | Delete | Remove the clip from the list. Your video file is not touched. |
 
 Below the controls you see the clip's first frame (In), last frame (Out), length and number of frames.
 
@@ -37,7 +38,6 @@ With several clips selected, you can:
 | Make copies | <kbd>Ctrl</kbd> + <kbd>D</kbd> |
 | Join them into one clip | **Clips > Combine Selected Clips** |
 | Remove them | <kbd>Delete</kbd>, then confirm |
-| Export only these | Choose **Selected only** in the export window |
 
 > [!NOTE]
 > Combining makes one clip from the start of the earliest to the end of the latest. Anything between them is included too.
@@ -86,6 +86,8 @@ Sometimes it is easier to mark what you *don't* want, such as the ads in a recor
 2. Pick a speed, or type your own from 0.1 to 10, and click **OK**.
 
 The card then shows the speed and the new length. Voices keep their normal pitch, and the player plays the clip at its new speed. Pick **Normal** to undo it.
+
+Tick **Smooth motion** if the movement should look more fluid. For slow motion, HybridCut creates new pictures between the real ones. For fast clips, it blends pictures together. You see it in the exported file, not in the player, and the export takes longer. Very fast movement can look a little smeared.
 
 Switch on **Apply to all clips** to give every clip the same speed.
 
