@@ -131,7 +131,7 @@ pub fn UpdateModal(found: Option<UpdateInfo>, on_close: EventHandler<()>) -> Ele
                     for line in notes.iter() {
                         if let Some(item) = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")) {
                             div { class: "flex gap-2",
-                                span { class: "text-teal-400 shrink-0", "\u{2022}" }
+                                span { class: "text-zinc-500 shrink-0", "\u{2022}" }
                                 span { class: "min-w-0", "{item}" }
                             }
                         } else {

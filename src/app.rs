@@ -1548,8 +1548,9 @@ pub fn App() -> Element {
 
     use_hook(move || {
         spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            let Ok(Ok(Some(info))) = tokio::task::spawn_blocking(crate::updater::check_for_update).await else {
+            let check = tokio::task::spawn_blocking(crate::updater::check_for_update);
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            let Ok(Ok(Some(info))) = check.await else {
                 return;
             };
             if app_settings.peek().auto_update && crate::updater::CAN_INSTALL {
