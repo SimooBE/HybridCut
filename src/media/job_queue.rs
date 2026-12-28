@@ -371,6 +371,7 @@ mod tests {
                 speed: 1.0,
                 smooth: false,
                 zoom: None,
+                blur: None,
             }],
             metadata: None,
             status: status.to_string(),

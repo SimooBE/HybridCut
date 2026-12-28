@@ -55,7 +55,7 @@ fn CutCard(
     mut speed_segment_id: Signal<Option<String>>,
     on_set_zoom: EventHandler<(Vec<String>, Option<crate::state::ClipZoom>)>,
     mut zoom_segment_id: Signal<Option<String>>,
-    zoom_targets: Vec<crate::components::clip_zoom::OtherClip>,
+    zoom_targets: Vec<crate::components::same_for::OtherClip>,
     on_extend_segment: EventHandler<(String, f64)>,
     on_toggle_extending: EventHandler<String>,
 ) -> Element {
@@ -717,6 +717,7 @@ pub fn CutList(
     on_set_speed: EventHandler<(Option<String>, f64, bool)>,
     #[props(default)]
     on_set_zoom: EventHandler<(Vec<String>, Option<crate::state::ClipZoom>)>,
+    zoom_segment_id: Signal<Option<String>>,
     #[props(default)]
     on_extend_segment: EventHandler<(String, f64)>,
     #[props(default)]
@@ -736,7 +737,6 @@ pub fn CutList(
     let mut is_paste_modal_open = use_signal(|| false);
     let mut color_picker_segment_id = use_signal(|| Option::<String>::None);
     let speed_segment_id = use_signal(|| Option::<String>::None);
-    let zoom_segment_id = use_signal(|| Option::<String>::None);
     let mut extension_segment_id = use_signal(|| Option::<String>::None);
     let mut extension_amount = use_signal(|| "5".to_string());
     let mut extension_unit = use_signal(|| "seconds".to_string());
@@ -919,15 +919,7 @@ pub fn CutList(
                                 on_set_zoom: on_set_zoom,
                                 zoom_segment_id: zoom_segment_id,
                                 zoom_targets: if zoom_segment_id.read().as_deref() == Some(seg.id.as_str()) {
-                                    segments
-                                        .iter()
-                                        .filter(|s| s.id != seg.id)
-                                        .map(|s| crate::components::clip_zoom::OtherClip {
-                                            id: s.id.clone(),
-                                            name: s.name.clone(),
-                                            color: s.color.clone(),
-                                        })
-                                        .collect()
+                                    crate::components::same_for::OtherClip::all_but(&segments, &seg.id)
                                 } else {
                                     Vec::new()
                                 },

@@ -176,6 +176,51 @@ pub struct Segment {
     pub smooth: bool,
     #[serde(default)]
     pub zoom: Option<ClipZoom>,
+    #[serde(default)]
+    pub blur: Option<ClipBlur>,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct BlurArea {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ClipBlur {
+    pub strength: f64,
+    pub areas: Vec<BlurArea>,
+}
+
+impl Default for ClipBlur {
+    fn default() -> Self {
+        Self { strength: 60.0, areas: Vec::new() }
+    }
+}
+
+impl ClipBlur {
+    pub fn checked(self) -> Self {
+        let fixed = |v: f64, high: f64| if v.is_finite() { v.clamp(0.0, high) } else { 0.0 };
+        let areas = self
+            .areas
+            .into_iter()
+            .map(|a| {
+                let (x, y) = (fixed(a.x, 1.0), fixed(a.y, 1.0));
+                BlurArea { x, y, width: fixed(a.width, 1.0 - x), height: fixed(a.height, 1.0 - y) }
+            })
+            .filter(|a| a.width > 0.0 && a.height > 0.0)
+            .collect();
+        let strength = if self.strength.is_finite() { self.strength.clamp(5.0, 100.0) } else { 60.0 };
+        Self { strength, areas }
+    }
+
+    pub fn is_on(&self) -> bool {
+        !self.areas.is_empty()
+    }
 }
 
 pub const MOST_ZOOM: f64 = 10.0;
@@ -257,6 +302,7 @@ impl Segment {
             speed: 1.0,
             smooth: false,
             zoom: None,
+            blur: None,
         }
     }
 
@@ -275,6 +321,10 @@ impl Segment {
 
     pub fn zoomed(&self) -> Option<ClipZoom> {
         self.zoom.map(ClipZoom::checked).filter(|z| z.is_on())
+    }
+
+    pub fn blurred(&self) -> Option<ClipBlur> {
+        self.blur.clone().map(ClipBlur::checked).filter(ClipBlur::is_on)
     }
 
     pub fn output_duration(&self) -> f64 {

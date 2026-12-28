@@ -10,7 +10,7 @@ HybridCut can export a clip in three ways. They differ in speed, in quality, and
 | :--- | :--- |
 | Trim quickly, and a little extra at the start is fine | **Lossless** |
 | Cut on the exact frame and keep the quality | **Smart** |
-| Crop, zoom, flip, or change colors or speed | **Full re-encode** |
+| Crop, zoom, blur, flip, or change colors or speed | **Full re-encode** |
 | Get a smaller file or a certain file size | **Full re-encode** |
 
 ![Choosing a cutting mode, with the recommended mode below](images/export-cutting-mode.png)
@@ -60,7 +60,7 @@ Encodes the whole clip again. It is the slowest mode, but it gives you the most 
 | **Target Size (MB)** | Aims for the file size you enter. With separate files, that is the size of each one. |
 
 **Some changes always need this mode:**
-- Crop, flip, color grading, clip speed and zoom
+- Crop, flip, color grading, clip speed, zoom and blur
 - Videos with a variable frame rate, such as many phone and screen recordings
 - Rotated videos saved as MKV, WebM or TS
 

@@ -48,6 +48,14 @@ pub fn VideoPlayer(
     #[props(default)]
     clip_zooms: Vec<(String, f64, f64, crate::state::ClipZoom)>,
     #[props(default)]
+    clip_blurs: Vec<(String, f64, f64, crate::state::ClipBlur)>,
+    #[props(default)]
+    blur_bar: Option<Element>,
+    #[props(default)]
+    is_clip_blurred: bool,
+    #[props(default)]
+    on_toggle_blur: EventHandler<()>,
+    #[props(default)]
     cut_ranges: Vec<(f64, f64)>,
     #[props(default)]
     on_change_audio_track: EventHandler<usize>,
@@ -517,6 +525,17 @@ pub fn VideoPlayer(
         ));
     }));
 
+    use_effect(use_reactive((&clip_blurs, &metadata), move |(blurs, _meta)| {
+        let list: Vec<_> = blurs
+            .iter()
+            .map(|(id, start, end, blur)| serde_json::json!({ "id": id, "start": start, "end": end, "blur": blur }))
+            .collect();
+        let _ = dioxus::document::eval(&format!(
+            "if (window.__hybridcutBlur) window.__hybridcutBlur.setClips({});",
+            serde_json::Value::Array(list)
+        ));
+    }));
+
     use_effect(use_reactive((&volume, &is_muted, &playback_rate, &metadata), move |(vol, muted, rate, _meta)| {
         let js = format!(
             r#"var v = document.getElementById('hybridcut-video');
@@ -825,11 +844,19 @@ pub fn VideoPlayer(
                                         class: "absolute inset-0 w-full h-full object-contain pointer-events-none z-20",
                                         style: "display: none;",
                                     }
+                                    div {
+                                        id: "hybridcut-blur-layer",
+                                        style: "position: absolute; z-index: 26; pointer-events: none;",
+                                    }
                                 }
                             }
                         }
                     }
                 }
+            }
+
+            if let Some(ref bar) = blur_bar {
+                {bar.clone()}
             }
 
             div { class: "w-full h-14 px-4 bg-zinc-900 border-t border-zinc-800 flex items-center justify-between gap-4 shrink-0 z-20",
@@ -1332,6 +1359,33 @@ pub fn VideoPlayer(
                                     option { value: "4:5", class: "bg-zinc-900 text-teal-300", "4:5 (Portrait)" }
                                 }
                             }
+                        }
+                    }
+
+                    button {
+                        r#type: "button",
+                        disabled: cut_ranges.is_empty(),
+                        class: if blur_bar.is_some() || is_clip_blurred {
+                            "relative w-7 h-7 flex items-center justify-center rounded-lg transition cursor-pointer border shadow-xs active:scale-95 bg-teal-500/20 text-teal-300 border-teal-500/50 hover:bg-teal-500/30"
+                        } else {
+                            "relative w-7 h-7 flex items-center justify-center rounded-lg transition cursor-pointer border shadow-xs active:scale-95 bg-zinc-950 text-zinc-400 hover:text-zinc-200 border-zinc-700 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed"
+                        },
+                        title: "Blur an Area",
+                        aria_label: "Blur an Area",
+                        onclick: move |e| {
+                            e.stop_propagation();
+                            on_toggle_blur.call(());
+                        },
+                        svg {
+                            class: "w-5 h-5 shrink-0 pointer-events-none",
+                            view_box: "24 24 208 208",
+                            fill: "none",
+                            stroke: "currentColor",
+                            stroke_width: "16",
+                            stroke_linecap: "round",
+                            stroke_linejoin: "round",
+                            path { d: "M200 148A72 72 0 0 1 56 148C56 84 128 40 128 40S200 84 200 148Z" }
+                            path { d: "M164 150A36 36 0 0 1 134 184" }
                         }
                     }
 

@@ -1234,6 +1234,7 @@ fn create_cut_job_from_state(
             speed: 1.0,
             smooth: false,
             zoom: None,
+            blur: None,
         }]
     } else {
         segs.to_vec()
@@ -1545,6 +1546,18 @@ pub fn App() -> Element {
     let mut active_modal = use_signal(|| ModalType::None);
     let mut update_dialog = use_signal(|| None::<Option<crate::updater::UpdateInfo>>);
     let mut show_report_problem = use_signal(|| false);
+    let mut zoom_segment_id = use_signal(|| None::<String>);
+    let mut is_blur_open = use_signal(|| false);
+    let open_file = use_memo(move || metadata.read().as_ref().map(|m| m.file_path.clone()));
+    use_effect(move || {
+        let _ = open_file.read();
+        is_blur_open.set(false);
+    });
+    use_effect(move || {
+        if zoom_segment_id.read().is_some() {
+            is_blur_open.set(false);
+        }
+    });
 
     use_hook(move || {
         spawn(async move {
@@ -2758,6 +2771,7 @@ pub fn App() -> Element {
             part2.speed = target.speed;
             part2.smooth = target.smooth;
             part2.zoom = target.zoom;
+            part2.blur = target.blur.clone();
             part2.audio_muted = target.audio_muted;
 
             let mut next_segs = cur_segs;
@@ -3341,6 +3355,20 @@ pub fn App() -> Element {
         record_history_fn(segments, history_past, history_future);
         for s in segs.iter_mut().filter(|s| wanted(s)) {
             s.zoom = zoom;
+        }
+        segments.set(segs);
+        is_dirty.set(true);
+    };
+
+    let on_set_blur = move |(ids, blur): (Vec<String>, Option<crate::state::ClipBlur>)| {
+        let mut segs = segments.read().clone();
+        let wanted = |s: &Segment| ids.contains(&s.id);
+        if !segs.iter().any(|s| wanted(s) && s.blur != blur) {
+            return;
+        }
+        record_history_fn(segments, history_past, history_future);
+        for s in segs.iter_mut().filter(|s| wanted(s)) {
+            s.blur = blur.clone();
         }
         segments.set(segs);
         is_dirty.set(true);
@@ -3959,6 +3987,7 @@ pub fn App() -> Element {
             .and_then(|id| segs.iter().find(|s| &s.id == id).cloned())
             .or_else(|| segs.first().cloned())
     };
+    let blur_clip: Option<Segment> = active_seg.clone();
     let effective_active_id = active_seg.as_ref().map(|s| s.id.clone());
 
     let total_cut_duration: f64 = segments.read().iter().map(|s| s.output_duration()).sum();
@@ -4637,6 +4666,7 @@ pub fn App() -> Element {
                         on_toggle_audio_muted: on_toggle_audio_muted,
                         on_set_speed: on_set_speed,
                         on_set_zoom: on_set_zoom,
+                        zoom_segment_id: zoom_segment_id,
                         on_extend_segment: on_extend_segment,
                         on_play_segment: on_play_segment,
                         on_open_export: move |_| active_modal.set(ModalType::Export),
@@ -4705,6 +4735,42 @@ pub fn App() -> Element {
                                     .iter()
                                     .filter_map(|s| s.zoomed().map(|z| (s.id.clone(), s.start, s.end, z)))
                                     .collect::<Vec<_>>(),
+                                clip_blurs: segments
+                                    .read()
+                                    .iter()
+                                    .filter_map(|s| s.blurred().map(|b| (s.id.clone(), s.start, s.end, b)))
+                                    .collect::<Vec<_>>(),
+                                is_clip_blurred: blur_clip.as_ref().is_some_and(|s| s.blurred().is_some()),
+                                on_toggle_blur: move |_| {
+                                    let is_open = *is_blur_open.peek();
+                                    if !is_open {
+                                        zoom_segment_id.set(None);
+                                    }
+                                    is_blur_open.set(!is_open);
+                                },
+                                blur_bar: blur_clip.clone().filter(|_| *is_blur_open.read()).map(|clip| {
+                                    let id = clip.id.clone();
+                                    let clip_start = clip.start;
+                                    let other_clips = crate::components::same_for::OtherClip::all_but(&segments.read(), &clip.id);
+                                    rsx! {
+                                        crate::components::clip_blur::ClipBlurBar {
+                                            key: "{clip.id}",
+                                            other_clips: other_clips,
+                                            seg: clip.clone(),
+                                            on_apply: on_set_blur,
+                                            on_show_clip: move |is_elsewhere: bool| {
+                                                if active_segment_id.peek().as_ref() != Some(&id) {
+                                                    active_segment_id.set(Some(id.clone()));
+                                                    selected_segment_ids.set(vec![id.clone()]);
+                                                }
+                                                if is_elsewhere {
+                                                    on_seek(clip_start);
+                                                }
+                                            },
+                                            on_close: move |_| is_blur_open.set(false),
+                                        }
+                                    }
+                                }),
                                 cut_ranges: segments
                                     .read()
                                     .iter()

@@ -356,6 +356,74 @@ fn frame_size(metadata: &VideoMetadata) -> (f64, f64) {
     if metadata.rotation.rem_euclid(180) == 90 { (height, width) } else { (width, height) }
 }
 
+fn blur_pix_fmt(source: &str) -> &'static str {
+    let source = source.trim().to_ascii_lowercase();
+    let is_deep = ["10le", "10be", "12le", "12be", "14le", "14be", "16le", "16be", "48le", "48be", "64le", "64be"]
+        .iter()
+        .any(|end| source.ends_with(end));
+    let is_rgb = ["rgb", "bgr", "gbr", "argb", "abgr", "0rgb", "0bgr", "x2", "pal8"].iter().any(|name| source.starts_with(name));
+    match (is_rgb, source.contains("444"), source.contains("422"), is_deep) {
+        (true, _, _, false) => "gbrp",
+        (true, _, _, true) => "gbrp10le",
+        (_, true, _, false) => "yuv444p",
+        (_, true, _, true) => "yuv444p10le",
+        (_, _, true, false) => "yuv422p",
+        (_, _, true, true) => "yuv422p10le",
+        (_, _, _, false) => "yuv420p",
+        (_, _, _, true) => "yuv420p10le",
+    }
+}
+
+fn blur_filter(blur: &crate::state::ClipBlur, metadata: &VideoMetadata, source_pix_fmt: &str) -> String {
+    let (width, height) = frame_size(metadata);
+    let short = width.min(height);
+    let sigma = short * 0.06 * blur.strength / 100.0;
+    let pix_fmt = blur_pix_fmt(source_pix_fmt);
+    let full = if pix_fmt.ends_with("10le") { 1023 } else { 255 };
+    let color_across = if pix_fmt.contains("420") || pix_fmt.contains("422") { 2.0 } else { 1.0 };
+    let color_down = if pix_fmt.contains("420") { 2.0 } else { 1.0 };
+    let soften = format!(
+        "gblur=sigma={sigma:.2}:steps=4:planes=1,gblur=sigma={:.2}:sigmaV={:.2}:steps=4:planes=6",
+        sigma / color_across,
+        sigma / color_down
+    );
+    let mut parts = vec![format!("format={pix_fmt}")];
+    for (n, area) in blur.areas.iter().enumerate() {
+        let (left, top) = (width * area.x, height * area.y);
+        let (right, bottom) = (left + width * area.width, top + height * area.height);
+        let fade = (0.35 * (right - left).min(bottom - top)).clamp(0.01 * short, 0.12 * short);
+        let low = |v: f64| (v.max(0.0) / 2.0).floor() * 2.0;
+        let high = |v: f64, most: f64| ((v / 2.0).ceil() * 2.0).min((most / 2.0).floor() * 2.0);
+        let (x, y) = (low(left - fade).min(low(width - 2.0)), low(top - fade).min(low(height - 2.0)));
+        let w = (high(right + fade, width) - x).max(2.0);
+        let h = (high(bottom + fade, height) - y).max(2.0);
+        let soft_edge = |across: f64, down: f64| {
+            let outside = |axis: &str, step: f64, from: f64, to: f64| {
+                let at = format!("({axis}*{step}+{})", step / 2.0);
+                format!("max(0,max({from:.2}-{at},{at}-{to:.2}))")
+            };
+            format!(
+                "'st(0,min(1,hypot({},{})/{fade:.3}));{full}*(1-ld(0)*ld(0)*(3-2*ld(0)))'",
+                outside("X", across, left - x, right - x),
+                outside("Y", down, top - y, bottom - y)
+            )
+        };
+        let mask = if pix_fmt.starts_with("gbrp") {
+            let edge = soft_edge(1.0, 1.0);
+            format!("r={edge}:g={edge}:b={edge}")
+        } else {
+            let color = soft_edge(color_across, color_down);
+            format!("lum={}:cb={color}:cr={color}", soft_edge(1.0, 1.0))
+        };
+        parts.push(format!(
+            "split[whole{n}][area{n}];[area{n}]crop={w}:{h}:{x}:{y},split=3[sharp{n}][soft{n}][first{n}];\
+             [soft{n}]{soften}[blurred{n}];[first{n}]trim=end_frame=1,geq={mask}[mask{n}];\
+             [sharp{n}][blurred{n}][mask{n}]maskedmerge[done{n}];[whole{n}][done{n}]overlay={x}:{y}:format=auto"
+        ));
+    }
+    parts.join(",")
+}
+
 fn zoom_filter(zoom: crate::state::ClipZoom, metadata: &VideoMetadata) -> String {
     let (width, height) = frame_size(metadata);
     let area = zoom.shown();
@@ -3174,7 +3242,7 @@ where
     if find_black_borders(&mut settings, source_file, metadata) {
         settings.mode = "accurate".to_string();
     }
-    if segments.iter().any(|s| s.has_speed() || s.zoomed().is_some()) {
+    if segments.iter().any(|s| s.has_speed() || s.zoomed().is_some() || s.blurred().is_some()) {
         settings.mode = "accurate".to_string();
     }
 
@@ -3318,7 +3386,8 @@ where
                            seg_muted: bool,
                            speed: f64,
                            smooth: bool,
-                           zoom: Option<crate::state::ClipZoom>|
+                           zoom: Option<crate::state::ClipZoom>,
+                           blur: Option<crate::state::ClipBlur>|
      -> Result<(), String> {
         let seg_duration = (end - start).max(0.001);
         let changed_speed = (speed - 1.0).abs() > 0.0005;
@@ -3629,6 +3698,7 @@ where
             } else if start < 10.0 && shown_frame_time(source_file, start).is_some_and(|first| first > start + 0.001) {
                 vf_filters.push(format!("settb=AVTB,trim=end={:.6}", fine_offset + seg_duration - 0.0005));
             }
+            vf_filters.extend(blur.map(|b| blur_filter(&b, metadata, src_pix_fmt.unwrap_or(""))));
             vf_filters.extend(zoom.map(|z| zoom_filter(z, metadata)));
             vf_filters.extend(frame_filters(&settings, metadata));
             if !has_crop
@@ -4339,7 +4409,7 @@ where
     let loop_fps = if metadata.fps > 0.0 { metadata.fps } else { 30.0 };
     let cut_clip = |seg: &crate::state::Segment, offset: f64, target: &str| -> Result<(), String> {
         match clip_loop(seg, loop_fps) {
-            None => run_cut_segment(seg.start, seg.end, offset, target, seg.audio_muted, seg.rate(), seg.smooth, seg.zoomed()),
+            None => run_cut_segment(seg.start, seg.end, offset, target, seg.audio_muted, seg.rate(), seg.smooth, seg.zoomed(), seg.blurred()),
             Some((loop_end, total)) => {
                 let base_path = temp_dir.join(format!(
                     "hybridcut_loopbase_{}_{}.{}",
@@ -4348,7 +4418,7 @@ where
                     if matches!(ext.to_ascii_lowercase().as_str(), "ts" | "mts" | "m2ts") { "mkv" } else { ext }
                 ));
                 let base_str = base_path.to_string_lossy().to_string();
-                let result = run_cut_segment(seg.start, loop_end, offset, &base_str, seg.audio_muted, seg.rate(), seg.smooth, seg.zoomed()).and_then(|_| {
+                let result = run_cut_segment(seg.start, loop_end, offset, &base_str, seg.audio_muted, seg.rate(), seg.smooth, seg.zoomed(), seg.blurred()).and_then(|_| {
                     loop_file_to(
                         &ffmpeg_bin,
                         &base_str,
@@ -4592,6 +4662,33 @@ mod tests {
         let _ = std::fs::remove_file(&created[0]);
         assert_eq!((created.len(), joined.width, joined.height), (1, meta.width, meta.height));
         assert!((joined.duration - 4.0).abs() < 0.1, "the file is {} seconds long", joined.duration);
+    }
+
+    #[test]
+    fn only_the_chosen_area_is_blurred() {
+        let test_video = get_or_create_test_video();
+        let source = test_video.to_string_lossy().to_string();
+        let meta = crate::components::modals::batch_modal::probe_metadata(&source).unwrap();
+        let mut settings = ExportSettings::default();
+        settings.mode = "smart".to_string();
+        settings.multi_cut_mode = "merge".to_string();
+        settings.output_dir = std::env::temp_dir().to_string_lossy().to_string();
+        settings.save_in_source_dir = false;
+        settings.output_filename_pattern = format!("test_blur_{}", std::process::id());
+        let first = Segment::new("seg-1", "Clip 1", 1.0, 3.0, "#14b8a6");
+        let mut second = Segment::new("seg-2", "Clip 2", 4.0, 6.0, "#14b8a6");
+        let corner = crate::state::BlurArea { x: 0.8, y: 0.7, width: 0.2, height: 0.3 };
+        let thin = crate::state::BlurArea { x: 0.1, y: 0.1, width: 0.5, height: 0.01 };
+        second.blur = Some(crate::state::ClipBlur { strength: 60.0, areas: vec![corner, thin] });
+        second.zoom = Some(crate::state::ClipZoom { x: 0.1, y: 0.2, width: 0.7, height: 0.7 });
+        let created = execute_cut_job(&settings, &source, &[first, second], &meta, |_| {}).unwrap();
+        let joined = crate::components::modals::batch_modal::probe_metadata(&created[0]).unwrap();
+        let _ = std::fs::remove_file(&created[0]);
+        assert_eq!((created.len(), joined.width, joined.height), (1, meta.width, meta.height));
+        assert!((joined.duration - 4.0).abs() < 0.1, "the file is {} seconds long", joined.duration);
+        for (source, expected) in [("yuvj420p", "yuv420p"), ("p010le", "yuv420p10le"), ("yuv422p10le", "yuv422p10le"), ("bgra", "gbrp"), ("", "yuv420p")] {
+            assert_eq!(blur_pix_fmt(source), expected);
+        }
     }
 
     #[test]

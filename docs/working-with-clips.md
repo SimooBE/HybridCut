@@ -109,6 +109,23 @@ To zoom in on one moment only, make that moment its own clip first.
 > [!NOTE]
 > Zooming enlarges the pixels, so a strong zoom looks softer. It needs [Full re-encode](export-modes.md#full-re-encode) for all clips you export together. HybridCut chooses it for you.
 
+## Blur an area
+
+1. Click the clip, then click the drop icon under the video, next to Crop.
+2. Draw a box on the video around what you want to hide. You can draw several.
+3. Drag a box to move it, or pull its edges to resize it. The small X removes it.
+4. Move the **Strength** slider until nobody can recognize what is behind it.
+5. If other clips should get the same blur, open the **Same blur for** list and tick them.
+6. Click **OK**.
+
+Everything inside the box is fully blurred, and the blur fades out softly around it. To undo it, open Blur again and click **Remove blur**.
+
+> [!IMPORTANT]
+> The box stays in one place and does not follow movement. If a face or a car moves, make the box big enough for the whole way, or split the clip and place the box again in each part. Play the exported file before you share it.
+
+> [!NOTE]
+> Blur needs [Full re-encode](export-modes.md#full-re-encode). HybridCut chooses it for you. Snapshots and GIF/WebP files do not include the blur.
+
 ## Add clips from a list of times
 
 Do you have the times in a note or a spreadsheet? Copy them, click the clipboard icon at the top of the Clips list, and choose how they are written. Put one clip on each line, first the start and then the end:

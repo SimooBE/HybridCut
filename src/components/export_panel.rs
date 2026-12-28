@@ -225,6 +225,9 @@ pub fn reencode_reasons_for(
     if segments.iter().any(|s| s.zoomed().is_some()) && settings.multi_cut_mode != "chapters" {
         reencode_reasons.push("Zoom".to_string());
     }
+    if segments.iter().any(|s| s.blurred().is_some()) && settings.multi_cut_mode != "chapters" {
+        reencode_reasons.push("Blur".to_string());
+    }
     if settings.flip != "none" && !settings.flip.is_empty() {
         let flip_label = if settings.flip == "horizontal" || settings.flip == "hflip" {
             "Horizontal"
