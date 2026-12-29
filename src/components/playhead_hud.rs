@@ -75,7 +75,7 @@ pub fn PlayheadHud(
                     },
                 }
 
-                div { class: "flex items-center gap-1",
+                div { class: "hc-hud-frames flex items-center gap-1",
                     input {
                         id: "timeline-hud-frame",
                         r#type: "text",

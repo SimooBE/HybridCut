@@ -528,10 +528,23 @@ fn filter_path(path: &str) -> String {
     })
 }
 
-fn overlay_filter(picture: &str, colors: &crate::media::video_colors::VideoColors, pix_fmt: &str) -> String {
+#[derive(Clone, Copy)]
+struct FilterClock {
+    origin: f64,
+    start: f64,
+    end: f64,
+    speed: f64,
+}
+
+fn overlay_filter(
+    layers: &[crate::state::OverlayLayer],
+    colors: &crate::media::video_colors::VideoColors,
+    pix_fmt: &str,
+    clock: FilterClock,
+) -> String {
     use crate::media::video_colors::Hdr;
     let main = blur_pix_fmt(pix_fmt).replace("gbrp", "yuv444p");
-    let layer = main.replace("yuv", "yuva");
+    let layer_fmt = main.replace("yuv", "yuva");
     let kind = main.trim_end_matches("le").replace("p10", "#").replace('p', "").replace('#', "p10");
     let light = match colors.hdr {
         Some(Hdr::Pq) => Some(
@@ -553,11 +566,85 @@ fn overlay_filter(picture: &str, colors: &crate::media::video_colors::VideoColor
     let matrix = if colors.matrix == "auto" { "bt709" } else { colors.matrix };
     let range = if colors.full_range { "pc" } else { "tv" };
     let same_colors = colors.matrix_tag_filter().map_or(String::new(), |tag| format!(",{tag}"));
-    format!(
-        "format={main}{same_colors}[under];movie=filename={},{light}scale=out_color_matrix={matrix}:out_range={range}:flags=bicubic+accurate_rnd+full_chroma_int,\
-         format={layer}{same_colors}[over];[under][over]overlay=0:0:format={kind}",
-        filter_path(picture)
-    )
+    let to_main = format!("scale=out_color_matrix={matrix}:out_range={range}:flags=bicubic+accurate_rnd+full_chroma_int");
+    let mut graph = format!("format={main}{same_colors}[under]");
+    for (i, layer) in layers.iter().enumerate() {
+        let source = filter_path(&layer.path);
+        let (source, place) = match &layer.video {
+            None => (format!("movie=filename={source}"), "0:0".to_string()),
+            Some(video) => {
+                let turned = match video.turned {
+                    90 => ",transpose=cclock",
+                    180 => ",hflip,vflip",
+                    270 => ",transpose=clock",
+                    _ => "",
+                };
+                let opacity = if video.opacity < 99.5 {
+                    format!(",format=yuva444p,lut=a='val*{:.3}'", (video.opacity / 100.0).clamp(0.0, 1.0))
+                } else {
+                    String::new()
+                };
+                let shown = crate::media::video_colors::video_colors(&layer.path);
+                let source = format!(
+                    "movie=filename={source}:seek_point={:.3},setpts=(PTS{:+.6}/TB)/{}{turned},scale={}:{}{}{opacity}",
+                    (clock.start - video.start_at - 1.0).max(0.0),
+                    video.start_at - clock.origin - file_start_time(&layer.path),
+                    clock.speed,
+                    video.width,
+                    video.height,
+                    shown.sdr_options("bt709"),
+                );
+                (source, format!("{}:{}:eof_action=pass", video.left, video.top))
+            }
+        };
+        let read = if layer.video.is_some() {
+            "scale=in_color_matrix=bt709:".to_string() + to_main.trim_start_matches("scale=")
+        } else {
+            to_main.clone()
+        };
+        let to_layer = if light.is_empty() { read } else { format!("{light}{to_main}") };
+        graph.push_str(&format!(
+            ";{source},{to_layer},format={layer_fmt}{same_colors}[over{i}];[{under}][over{i}]overlay={place}:format={kind}",
+            under = if i == 0 { "under".to_string() } else { format!("under{i}") },
+        ));
+        if i + 1 < layers.len() {
+            graph.push_str(&format!("[under{}]", i + 1));
+        }
+    }
+    graph
+}
+
+fn overlay_sound(layers: &[crate::state::OverlayLayer], clock: FilterClock, rate: u32, layout: &str) -> Option<String> {
+    let sounds: Vec<_> = layers.iter().filter_map(|l| l.video.as_ref().filter(|v| v.sound).map(|v| (&l.path, v.start_at))).collect();
+    if sounds.is_empty() {
+        return None;
+    }
+    let same = format!("aformat=sample_fmts=fltp:sample_rates={rate}:channel_layouts={layout}");
+    let main_step = if clock.speed == 1.0 { "aresample=async=1:first_pts=0," } else { "" };
+    let mut graph = format!("{main_step}{same}[main]");
+    for (i, (path, start_at)) in sounds.iter().enumerate() {
+        let from = (clock.origin - start_at).max(0.0);
+        let wait = (start_at - clock.origin).max(0.0);
+        let tempo = if clock.speed == 1.0 { String::new() } else { format!(",atrim=end={:.6},{}", clock.end - clock.origin, tempo_filter(clock.speed)) };
+        graph.push_str(&format!(
+            ";amovie=filename={}:seek_point={:.3},asetpts=PTS{:+.6}/TB,atrim=start=0,aresample={rate}:async=1:first_pts=0,{same}",
+            filter_path(path),
+            (from - 1.0).max(0.0),
+            -from - file_start_time(path),
+        ));
+        if wait > 0.0 {
+            graph.push_str(&format!(
+                "[late{i}];anullsrc=r={rate}:cl={layout}:d={wait:.6},{same}[wait{i}];[wait{i}][late{i}]concat=n=2:v=0:a=1"
+            ));
+        }
+        graph.push_str(&format!("{tempo}[sound{i}]"));
+    }
+    let names: String = (0..sounds.len()).map(|i| format!("[sound{i}]")).collect();
+    graph.push_str(&format!(
+        ";[main]{names}amix=inputs={}:duration=first:normalize=0,alimiter=limit=0.97:level=0:latency=1,{same}",
+        sounds.len() + 1
+    ));
+    Some(graph)
 }
 
 pub fn find_black_borders(settings: &mut crate::state::ExportSettings, source_file: &str, metadata: &VideoMetadata) -> bool {
@@ -978,7 +1065,7 @@ pub fn audio_incompatible_with_container(
     false
 }
 
-pub fn audio_edge_fade_filter(fade_ms: u32, clip_duration_secs: f64) -> Option<String> {
+pub fn audio_edge_fade_filter(fade_ms: u32, start: f64, clip_duration_secs: f64) -> Option<String> {
     if fade_ms == 0 || !clip_duration_secs.is_finite() || clip_duration_secs <= 0.02 {
         return None;
     }
@@ -986,8 +1073,8 @@ pub fn audio_edge_fade_filter(fade_ms: u32, clip_duration_secs: f64) -> Option<S
     let fade_sec = ((fade_ms as f64) / 1000.0).min(max_fade);
     let fade_out_start = (clip_duration_secs - fade_sec).max(0.0);
     Some(format!(
-        "afade=t=in:st=0:d={:.3},afade=t=out:st={:.3}:d={:.3}",
-        fade_sec, fade_out_start, fade_sec
+        "afade=t=in:st={start}:d={fade_sec:.3},afade=t=out:st={:.3}:d={fade_sec:.3}",
+        start + fade_out_start
     ))
 }
 
@@ -3273,9 +3360,13 @@ where
     use std::path::Path;
 
     if settings.multi_cut_mode != "chapters" {
-        let is_ready = |s: &crate::state::Segment| s.overlay_picture.as_ref().is_some_and(|p| Path::new(p).is_file());
-        if let Some(clip) = segments.iter().find(|s| s.has_overlay() && !is_ready(s)) {
-            return Err(format!("The overlay of \"{}\" is missing. Open the project and start the export again.", clip.name));
+        for clip in segments.iter().filter(|s| s.has_overlay()) {
+            let Some(layers) = &clip.overlay_layers else {
+                return Err(format!("The overlay of \"{}\" is missing. Open the project and start the export again.", clip.name));
+            };
+            if let Some(lost) = layers.iter().find(|l| !Path::new(&l.path).is_file()) {
+                return Err(format!("The overlay of \"{}\" can't be exported. This file is missing: {}", clip.name, lost.path));
+            }
         }
     }
 
@@ -3430,7 +3521,20 @@ where
         .max(0.001);
 
     let merge_mode = settings.multi_cut_mode == "merge" || settings.multi_cut_mode == "separate_merge";
-    let reencode_all_audio = merge_mode && segments.iter().any(|s| s.audio_muted || s.has_speed());
+    let has_overlay_sound = segments
+        .iter()
+        .any(|s| s.overlay_layers.iter().flatten().any(|l| l.video.as_ref().is_some_and(|v| v.sound)));
+    let reencode_all_audio = merge_mode && segments.iter().any(|s| s.audio_muted || s.has_speed() || has_overlay_sound);
+    let first_sound = export_audio_indices(&settings, metadata).first().copied();
+    let first_sound = metadata.streams.iter().find(|s| Some(s.index) == first_sound);
+    let sound_rate = first_sound.and_then(|s| s.sample_rate).filter(|r| *r > 0).unwrap_or(48000);
+    let sound_layout = match first_sound.and_then(|s| s.channels) {
+        _ if settings.audio_channel_repair.as_deref().is_some_and(|m| get_audio_repair_pan_filter(Some(m)).is_some()) => "stereo",
+        Some(1) => "mono",
+        Some(6) => "5.1",
+        Some(8) => "7.1",
+        _ => "stereo",
+    };
 
     let measures = settings.normalize_audio && metadata.has_audio && settings.audio_action != "mute";
     let measuring_share = if measures { 0.4 } else { 0.0 };
@@ -3450,7 +3554,7 @@ where
                            smooth: bool,
                            zoom: Option<crate::state::ClipZoom>,
                            blur: Option<crate::state::ClipBlur>,
-                           overlay_picture: Option<&str>|
+                           overlay_layers: &[crate::state::OverlayLayer]|
      -> Result<(), String> {
         let seg_duration = (end - start).max(0.001);
         let changed_speed = (speed - 1.0).abs() > 0.0005;
@@ -3470,13 +3574,16 @@ where
         let has_sync = settings.audio_sync_offset_ms.abs() > 0.5;
         let audio_kept = metadata.has_audio && settings.audio_action != "mute";
         let mute_clip = seg_muted && audio_kept;
-        let has_audio_fade = settings.audio_fade_ms > 0 && audio_kept && !mute_clip;
+        let adds_sound = settings.audio_action != "mute" && overlay_layers.iter().any(|l| l.video.as_ref().is_some_and(|v| v.sound));
+        let is_silent = settings.audio_action != "mute" && first_sound.is_none() && (adds_sound || (merge_mode && has_overlay_sound));
+        let has_audio_fade = settings.audio_fade_ms > 0 && ((audio_kept && !mute_clip) || adds_sound);
         let chosen_audio_for_compat = export_audio_indices(&settings, metadata);
         let audio_needs_container_transcode = audio_kept
             && (settings.audio_action == "copy" || settings.audio_action.is_empty())
             && audio_incompatible_with_container(metadata, ext, &chosen_audio_for_compat);
         let fallback_audio_codec = if ext.eq_ignore_ascii_case("webm") { "libopus" } else { "aac" };
-        let force_audio_encode = audio_kept && (seg_muted || changed_speed || reencode_all_audio || audio_needs_container_transcode);
+        let force_audio_encode =
+            is_silent || adds_sound || (audio_kept && (seg_muted || changed_speed || reencode_all_audio || audio_needs_container_transcode));
         let has_audio_filter = repair_pan.is_some() || settings.normalize_audio || has_sync || force_audio_encode || has_audio_fade;
         let rotate_needs_reencode = has_rotate && matches!(ext.to_ascii_lowercase().as_str(), "mkv" | "webm" | "ts");
 
@@ -3523,7 +3630,7 @@ where
                     af_list.push(LOUDNESS_STEP.to_string());
                 }
                 if has_audio_fade {
-                    if let Some(fade_f) = audio_edge_fade_filter(settings.audio_fade_ms, copy_duration) {
+                    if let Some(fade_f) = audio_edge_fade_filter(settings.audio_fade_ms, 0.0, copy_duration) {
                         af_list.push(fade_f);
                     }
                 }
@@ -3670,6 +3777,10 @@ where
             if let Some(cf) = chapter_file.as_ref() {
                 args.extend(["-f".to_string(), "ffmetadata".to_string(), "-i".to_string(), cf.to_string_lossy().to_string()]);
             }
+            if is_silent {
+                args.extend(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"].map(String::from));
+            }
+            let clock = FilterClock { origin: if changed_speed { start } else { anchor }, start, end, speed: if changed_speed { speed } else { 1.0 } };
             let sound_tracks = metadata.streams.iter().filter(|st| st.codec_type == "audio").count();
             if timestamp_seek && export_audio_indices(&settings, metadata).len() < sound_tracks {
                 args.extend(
@@ -3717,7 +3828,7 @@ where
 
             if settings.target_size_enabled && settings.target_size_mb > 0.0 {
                 let effective_dur = if merge_mode { total_cut_duration } else { out_duration };
-                let eff_audio_kbps = if settings.audio_action == "mute" || !metadata.has_audio {
+                let eff_audio_kbps = if settings.audio_action == "mute" || !(metadata.has_audio || is_silent) {
                     0.0
                 } else {
                     parse_audio_bitrate_kbps(&settings.audio_bitrate)
@@ -3784,8 +3895,8 @@ where
             } else if colors.rgb {
                 vf_filters.push(format!("scale=iw:ih{}", colors.scale_options(colors.matrix)));
             }
-            if let Some(picture) = overlay_picture {
-                vf_filters.push(overlay_filter(picture, &colors, target_pix_fmt.or(src_pix_fmt).unwrap_or("")));
+            if !overlay_layers.is_empty() {
+                vf_filters.push(overlay_filter(overlay_layers, &colors, target_pix_fmt.or(src_pix_fmt).unwrap_or(""), clock));
             }
             if !vf_filters.is_empty() || metadata.rotation.rem_euclid(180) == 90 {
                 vf_filters.extend(colors.tag_filter());
@@ -3798,8 +3909,11 @@ where
             args.push("-map".to_string());
             args.push("0:V:0".to_string());
             args.extend(track_map_args(&settings, metadata, ext, Some(0), Some(0)));
+            if is_silent {
+                args.extend(["-map".to_string(), if chapter_file.is_some() { "2:a" } else { "1:a" }.to_string()]);
+            }
 
-            if settings.audio_action == "mute" || !metadata.has_audio {
+            if settings.audio_action == "mute" || !(metadata.has_audio || is_silent) {
                 args.push("-an".to_string());
             } else if settings.audio_action == "copy" && repair_pan.is_none() && !settings.normalize_audio && settings.audio_sync_offset_ms.abs() <= 0.5 && !force_audio_encode && !has_audio_fade {
                 args.push("-c:a".to_string());
@@ -3823,7 +3937,7 @@ where
                         "atrim=start={fine_offset:.6}:end={last:.6},asetpts=PTS-{fine_offset:.6}/TB,aresample=async=1:first_pts=0"
                     ));
                 }
-                if let Some(pan) = repair_pan {
+                if let Some(pan) = repair_pan.filter(|_| !is_silent) {
                     af_filters.push(pan.to_string());
                 }
                 if settings.audio_sync_offset_ms > 0.5 {
@@ -3831,19 +3945,20 @@ where
                 } else if settings.audio_sync_offset_ms < -0.5 {
                     af_filters.push(format!("atrim=start={:.3},asetpts=PTS-STARTPTS", -settings.audio_sync_offset_ms / 1000.0));
                 }
-                if settings.normalize_audio {
+                if settings.normalize_audio && !is_silent {
                     af_filters.push(LOUDNESS_STEP.to_string());
                 }
                 if changed_speed {
                     af_filters.push(tempo_filter(speed));
                 }
-                if has_audio_fade {
-                    if let Some(fade_f) = audio_edge_fade_filter(settings.audio_fade_ms, out_duration) {
-                        af_filters.push(fade_f);
-                    }
-                }
                 if mute_clip {
                     af_filters.push("volume=0".to_string());
+                }
+                af_filters.extend(overlay_sound(overlay_layers, clock, sound_rate, sound_layout));
+                if has_audio_fade {
+                    if let Some(fade_f) = audio_edge_fade_filter(settings.audio_fade_ms, if changed_speed { 0.0 } else { fine_offset }, out_duration) {
+                        af_filters.push(fade_f);
+                    }
                 }
                 args.extend(audio_filter_args(&af_filters, &loudness));
             }
@@ -4299,7 +4414,7 @@ where
                         af_filters.push(LOUDNESS_STEP.to_string());
                     }
                     if has_audio_fade {
-                        if let Some(fade_f) = audio_edge_fade_filter(settings.audio_fade_ms, audio_duration) {
+                        if let Some(fade_f) = audio_edge_fade_filter(settings.audio_fade_ms, audio_fine_offset, audio_duration) {
                             af_filters.push(fade_f);
                         }
                     }
@@ -4475,7 +4590,7 @@ where
     let loop_fps = if metadata.fps > 0.0 { metadata.fps } else { 30.0 };
     let cut_clip = |seg: &crate::state::Segment, offset: f64, target: &str| -> Result<(), String> {
         match clip_loop(seg, loop_fps) {
-            None => run_cut_segment(seg.start, seg.end, offset, target, seg.audio_muted, seg.rate(), seg.smooth, seg.zoomed(), seg.blurred(), seg.overlay_picture.as_deref()),
+            None => run_cut_segment(seg.start, seg.end, offset, target, seg.audio_muted, seg.rate(), seg.smooth, seg.zoomed(), seg.blurred(), seg.overlay_layers.as_deref().unwrap_or_default()),
             Some((loop_end, total)) => {
                 let base_path = temp_dir.join(format!(
                     "hybridcut_loopbase_{}_{}.{}",
@@ -4484,7 +4599,7 @@ where
                     if matches!(ext.to_ascii_lowercase().as_str(), "ts" | "mts" | "m2ts") { "mkv" } else { ext }
                 ));
                 let base_str = base_path.to_string_lossy().to_string();
-                let result = run_cut_segment(seg.start, loop_end, offset, &base_str, seg.audio_muted, seg.rate(), seg.smooth, seg.zoomed(), seg.blurred(), seg.overlay_picture.as_deref()).and_then(|_| {
+                let result = run_cut_segment(seg.start, loop_end, offset, &base_str, seg.audio_muted, seg.rate(), seg.smooth, seg.zoomed(), seg.blurred(), seg.overlay_layers.as_deref().unwrap_or_default()).and_then(|_| {
                     loop_file_to(
                         &ffmpeg_bin,
                         &base_str,
@@ -4787,7 +4902,7 @@ mod tests {
         let mut second = Segment::new("seg-2", "Clip 2", 4.0, 6.0, "#14b8a6");
         second.overlay = vec![crate::state::OverlayItem { text: "Hello".to_string(), ..Default::default() }];
         assert!(execute_cut_job(&settings, &source, &[second.clone()], &meta, |_| {}).is_err());
-        second.overlay_picture = Some(picture.to_string_lossy().to_string());
+        second.overlay_layers = Some(vec![crate::state::OverlayLayer { path: picture.to_string_lossy().to_string(), video: None }]);
         let created = execute_cut_job(&settings, &source, &[first, second], &meta, |_| {}).unwrap();
         let still = folder.join("still.png");
         let mut red = Vec::new();
@@ -4812,6 +4927,101 @@ mod tests {
         assert_eq!(red[1..], [[true, true, false], [true, true, false]]);
     }
 
+    fn flashes_and_beeps(file: &str, x: u32, y: u32, fps: usize) -> (Vec<f64>, Vec<f64>, f32) {
+        let read = |args: &[&str]| {
+            let out = Command::new(get_ffmpeg_path()).args(["-v", "error", "-i", file]).args(args).arg("-").output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            out.stdout
+        };
+        let starts = |on: Vec<bool>, step: f64, gap: usize| {
+            let mut last = usize::MAX;
+            let mut found = Vec::new();
+            for (i, _) in on.iter().enumerate().filter(|(_, on)| **on) {
+                if last == usize::MAX || i - last > gap {
+                    found.push(i as f64 * step);
+                }
+                last = i;
+            }
+            found
+        };
+        let light = read(&["-vf", &format!("crop=2:2:{x}:{y},scale=1:1,format=gray"), "-fps_mode", "passthrough", "-f", "rawvideo"]);
+        let sound = |filter: &str| -> Vec<f32> {
+            read(&["-map", "0:a:0", "-af", &format!("aresample=async=1:first_pts=0,{filter}"), "-ac", "1", "-ar", "48000", "-f", "f32le"])
+                .chunks_exact(4)
+                .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                .collect()
+        };
+        let peak = |samples: &[f32]| samples.iter().fold(0.0f32, |most, v| most.max(v.abs()));
+        let beeps = sound("highpass=f=1500:p=2,highpass=f=1500:p=2").chunks(240).map(|c| peak(c) > 0.15).collect();
+        let hum = peak(&sound("lowpass=f=400:p=2,lowpass=f=400:p=2")[24000..]);
+        (starts(light.iter().map(|l| *l > 150).collect(), 1.0 / fps as f64, 3), starts(beeps, 0.005, 20), hum)
+    }
+
+    #[test]
+    fn the_added_video_stays_in_time() {
+        use crate::state::{OverlayLayer, OverlayVideo};
+        let folder = std::env::temp_dir().join(format!("added video, {}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = |name: &str| folder.join(name).to_string_lossy().to_string();
+        let make = |args: &[&str]| assert!(Command::new(get_ffmpeg_path()).args(["-v", "error", "-y"]).args(args).status().unwrap().success());
+        let (main, silent, cam, turned) = (file("main.mp4"), file("silent.mp4"), file("my cam's.mkv"), file("turned.mp4"));
+        make(&["-f", "lavfi", "-i", "color=c=0x203040:s=640x360:r=30:d=24", "-f", "lavfi", "-i", "sine=f=200:r=48000:d=24", "-af", "volume=2,aformat=channel_layouts=stereo", "-c:v", "libx264", "-g", "90", "-pix_fmt", "yuv420p", "-c:a", "aac", &main]);
+        make(&["-i", &main, "-an", "-c", "copy", &silent]);
+        make(&["-f", "lavfi", "-i", "color=c=black:s=320x240:r=30:d=20,drawbox=w=160:h=120:c=white:t=fill:enable='lt(mod(t,2),0.0999)'", "-f", "lavfi", "-i", "aevalsrc='if(lt(mod(t,2),0.1),0.8*sin(2*PI*3000*t),0)':s=44100:d=20", "-c:v", "libx264", "-g", "250", "-pix_fmt", "yuv420p", "-c:a", "aac", &cam]);
+        make(&["-display_rotation", "90", "-i", &cam, "-c", "copy", &turned]);
+        let probe = |path: &str| crate::components::modals::batch_modal::probe_metadata(path).unwrap();
+        let mut settings = ExportSettings::default();
+        settings.mode = "smart".to_string();
+        settings.multi_cut_mode = "merge".to_string();
+        settings.output_dir = folder.to_string_lossy().to_string();
+        settings.save_in_source_dir = false;
+        let clip = |start: f64, end: f64, path: &str, start_at: f64| {
+            let mut seg = Segment::new("seg", "Clip", start, end, "#14b8a6");
+            let info = probe(path);
+            let side = info.rotation.rem_euclid(180) == 90;
+            seg.overlay = vec![crate::state::OverlayItem { text: "Hello".to_string(), ..Default::default() }];
+            seg.overlay_layers = Some(vec![OverlayLayer {
+                path: path.to_string(),
+                video: Some(OverlayVideo {
+                    start_at,
+                    left: 40,
+                    top: 20,
+                    width: if side { 120 } else { 160 },
+                    height: if side { 160 } else { 120 },
+                    opacity: 100.0,
+                    turned: info.rotation.rem_euclid(360),
+                    sound: true,
+                }),
+            }]);
+            seg
+        };
+        let near = |found: &[f64], wanted: &[f64], by: f64| found.len() == wanted.len() && found.iter().zip(wanted).all(|(a, b)| (a - b).abs() <= by);
+        let check = |name: &str, source: &str, segments: &[Segment], spot: (u32, u32), wanted: &[f64], hum: bool| {
+            let created = execute_cut_job(&settings, source, segments, &probe(source), |_| {}).unwrap();
+            let (flashes, beeps, level) = flashes_and_beeps(&created[0], spot.0, spot.1, 30);
+            assert!(near(&flashes, wanted, 0.04), "{name}: the flashes are at {flashes:?}");
+            assert!(near(&beeps, wanted, 0.045 + 0.02 * segments.len() as f64), "{name}: the beeps are at {beeps:?}");
+            assert_eq!(level > 0.1, hum, "{name}: the main sound is at {level}");
+        };
+        let plain = |start: f64, end: f64| Segment::new("plain", "Plain", start, end, "#14b8a6");
+        check("one clip", &main, &[clip(10.5, 18.0, &cam, 3.0)], (60, 40), &[0.5, 2.5, 4.5, 6.5], true);
+        check("begins later", &main, &[clip(2.0, 8.0, &cam, 5.0)], (60, 40), &[3.0, 5.0], true);
+        check("began before", &main, &[clip(0.0, 5.0, &cam, -1.0)], (60, 40), &[1.0, 3.0], true);
+        check("joined", &main, &[plain(1.0, 4.0), clip(12.0, 15.0, &cam, 3.0), clip(6.0, 8.0, &cam, 3.0)], (60, 40), &[4.0, 7.0], true);
+        check("no sound", &silent, &[plain(1.0, 4.0), clip(12.0, 15.0, &cam, 3.0)], (60, 40), &[4.0], false);
+        let mut muted = clip(10.5, 14.0, &cam, 3.0);
+        muted.audio_muted = true;
+        check("muted clip", &main, &[muted], (60, 40), &[0.5, 2.5], false);
+        let mut fast = clip(10.5, 18.5, &cam, 3.0);
+        fast.speed = 2.0;
+        check("twice as fast", &main, &[fast.clone()], (60, 40), &[0.25, 1.25, 2.25, 3.25], true);
+        fast.start = 1.0;
+        fast.end = 9.0;
+        check("fast and later", &silent, &[fast], (60, 40), &[1.0, 2.0, 3.0], false);
+        check("turned", &main, &[clip(10.5, 13.0, &turned, 3.0)], (60, 160), &[0.5], true);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
     #[test]
     fn white_text_has_normal_brightness_in_hdr() {
         use crate::media::video_colors::{Hdr, VideoColors};
@@ -4825,7 +5035,8 @@ mod tests {
             (None, "bt709", "gbrp10le", 940),
         ] {
             let colors = VideoColors { matrix, tagged: true, hdr, rgb: false, full_range: false };
-            let filter = overlay_filter(&picture.to_string_lossy(), &colors, pix_fmt);
+            let layers = [crate::state::OverlayLayer { path: picture.to_string_lossy().to_string(), video: None }];
+            let filter = overlay_filter(&layers, &colors, pix_fmt, FilterClock { origin: 0.0, start: 0.0, end: 1.0, speed: 1.0 });
             let source = format!("color=black:s=64x64:r=1:d=1,format={}", if pix_fmt.starts_with("gbrp") { "yuv444p10le" } else { pix_fmt });
             let out = Command::new(get_ffmpeg_path())
                 .args(["-v", "error", "-f", "lavfi", "-i", &source, "-vf", &filter, "-frames:v", "1", "-f", "rawvideo", "-"])
@@ -5516,18 +5727,18 @@ Could not write header for output file #0: Invalid argument"#;
 
     #[test]
     fn test_audio_edge_fade_filter_builds_and_clamps() {
-        assert_eq!(audio_edge_fade_filter(0, 10.0), None);
-        assert_eq!(audio_edge_fade_filter(25, 0.01), None);
+        assert_eq!(audio_edge_fade_filter(0, 0.0, 10.0), None);
+        assert_eq!(audio_edge_fade_filter(25, 0.0, 0.01), None);
         assert_eq!(
-            audio_edge_fade_filter(25, 10.0).as_deref(),
+            audio_edge_fade_filter(25, 0.0, 10.0).as_deref(),
             Some("afade=t=in:st=0:d=0.025,afade=t=out:st=9.975:d=0.025")
         );
         assert_eq!(
-            audio_edge_fade_filter(500, 10.0).as_deref(),
+            audio_edge_fade_filter(500, 0.0, 10.0).as_deref(),
             Some("afade=t=in:st=0:d=0.500,afade=t=out:st=9.500:d=0.500")
         );
         assert_eq!(
-            audio_edge_fade_filter(1000, 1.0).as_deref(),
+            audio_edge_fade_filter(1000, 0.0, 1.0).as_deref(),
             Some("afade=t=in:st=0:d=0.450,afade=t=out:st=0.550:d=0.450")
         );
     }

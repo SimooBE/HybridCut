@@ -1,6 +1,17 @@
 use dioxus::prelude::*;
 use crate::state::VideoMetadata;
 
+const FIT_TOOL_ROW: &str = r#"
+    const row = document.getElementById('hc-tool-row');
+    if (row) {
+        const steps = [['less', 1060], ['small', 1000], ['rows', 830]];
+        new ResizeObserver(() => {
+            const width = row.clientWidth;
+            document.documentElement.dataset.room = steps.filter(([, limit]) => width > 0 && width < limit).map(([name]) => name).join(' ');
+        }).observe(row);
+    }
+"#;
+
 #[component]
 pub fn VideoPlayer(
     metadata: Option<VideoMetadata>,
@@ -522,6 +533,10 @@ pub fn VideoPlayer(
         }
     ));
 
+    use_effect(move || {
+        let _ = dioxus::document::eval(FIT_TOOL_ROW);
+    });
+
     use_effect(use_reactive((&clip_overlays, &metadata), move |(overlays, _meta)| {
         let list: Vec<_> = overlays
             .iter()
@@ -574,10 +589,10 @@ pub fn VideoPlayer(
     use_effect(use_reactive((&volume, &is_muted, &playback_rate, &metadata), move |(vol, muted, rate, _meta)| {
         let js = format!(
             r#"var v = document.getElementById('hybridcut-video');
+            var vol = {:.2};
+            var mute = {};
             if (v) {{
                 try {{
-                    var vol = {:.2};
-                    var mute = {};
                     if (v.dataset && v.dataset.audioSidecar === '1') {{
                         v._sidecarVolume = vol;
                         v._sidecarMuted = mute;
@@ -593,7 +608,8 @@ pub fn VideoPlayer(
             }}
             if (window.__hybridcutTimeline && window.__hybridcutTimeline.onPlaybackRateChanged) {{
                 window.__hybridcutTimeline.onPlaybackRateChanged({:.2});
-            }}"#,
+            }}
+            if (window.__hybridcutOverlay) window.__hybridcutOverlay.setVolume(vol, mute);"#,
             vol.clamp(0.0, 1.0),
             muted || vol == 0.0,
             rate,
@@ -898,7 +914,9 @@ pub fn VideoPlayer(
                 {bar.clone()}
             }
 
-            div { class: "w-full h-14 px-4 bg-zinc-900 border-t border-zinc-800 flex items-center justify-between gap-4 shrink-0 z-20",
+            div {
+                id: "hc-tool-row",
+                class: "w-full h-14 px-4 bg-zinc-900 border-t border-zinc-800 flex items-center justify-between gap-4 shrink-0 z-20",
                 div { class: "flex-1 min-w-0 flex items-center gap-2",
                     if let Some(left) = transport_left {
                         {left}
@@ -1436,8 +1454,8 @@ pub fn VideoPlayer(
                         } else {
                             "relative w-7 h-7 flex items-center justify-center rounded-lg transition cursor-pointer border shadow-xs active:scale-95 bg-zinc-950 text-zinc-400 hover:text-zinc-200 border-zinc-700 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed"
                         },
-                        title: "Overlay: Text and Images",
-                        aria_label: "Overlay: Text and Images",
+                        title: "Overlay: Text, Images and Videos",
+                        aria_label: "Overlay: Text, Images and Videos",
                         onclick: move |e| {
                             e.stop_propagation();
                             on_toggle_overlay.call(());
@@ -1450,10 +1468,8 @@ pub fn VideoPlayer(
                             stroke_width: "16",
                             stroke_linecap: "round",
                             stroke_linejoin: "round",
-                            rect { x: "40", y: "48", width: "176", height: "160", rx: "8" }
-                            path { d: "M96 108V92H160V108" }
-                            line { x1: "128", y1: "92", x2: "128", y2: "164" }
-                            line { x1: "112", y1: "164", x2: "144", y2: "164" }
+                            path { d: "M216 112V64A8 8 0 0 0 208 56H48A8 8 0 0 0 40 64V192A8 8 0 0 0 48 200H100" }
+                            rect { x: "136", y: "144", width: "80", height: "56", rx: "8", fill: "currentColor" }
                         }
                     }
 

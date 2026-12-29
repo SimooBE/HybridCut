@@ -153,14 +153,7 @@ fn main() {
     }
 
     let initial_accent = initial_settings.accent_color.clone();
-    let css = if cfg!(target_os = "linux") {
-        concat!(
-            include_str!("../assets/style.css"),
-            "\n@media (max-width: 1400px) { .hc-hud-label { display: none; } .main-tool-controls { gap: 2px; } }\n"
-        )
-    } else {
-        include_str!("../assets/style.css")
-    };
+    let css = include_str!("../assets/style.css");
     let timeline_js = include_str!("../assets/timeline.js");
     let crop_js = include_str!("../assets/crop_overlay.js");
     let zoom_js = include_str!("../assets/zoom.js");

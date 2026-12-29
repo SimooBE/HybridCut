@@ -1,10 +1,16 @@
 (function () {
     const SMALLEST_TEXT = 0.015;
     const SMALLEST_IMAGE = 0.02;
+    const LATE = 0.25;
+    const IS_CHROME = /Chrome\//.test(navigator.userAgent);
+    const SLOW_TO_OPEN = 1500;
     const LINE = 1.2;
     const limit = (v, low, high) => Math.max(low, Math.min(high, v));
     const GRIPS = [['nw', 0, 0, 'nwse'], ['ne', 1, 0, 'nesw'], ['sw', 0, 1, 'nesw'], ['se', 1, 1, 'nwse']];
+    const even = (v) => Math.round(v / 2) * 2;
+    const isStill = (item) => item.kind !== 'video';
     const images = new Map();
+    const videos = new Map();
     const scratch = document.createElement('canvas');
 
     const overlay = {
@@ -13,13 +19,19 @@
         frame: null,
         port: 0,
         _running: false,
-        _drawn: '',
         _loads: 0,
+        _volume: 1,
+        _muted: false,
 
         setFrame(frame, port) {
             this.frame = frame;
             this.port = port;
             this._start();
+        },
+
+        setVolume(volume, muted) {
+            this._volume = volume;
+            this._muted = muted;
         },
 
         setClips(clips) {
@@ -97,7 +109,96 @@
             return this._image(path).done;
         },
 
+        _video(key, path) {
+            if (videos.has(key)) return videos.get(key);
+            const box = document.createElement('div');
+            box.style.cssText = 'position: absolute; overflow: hidden; visibility: hidden;';
+            const player = document.createElement('video');
+            player.preload = 'auto';
+            player.playsInline = true;
+            player.disablePictureInPicture = true;
+            player.style.cssText = 'position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill;';
+            const note = document.createElement('div');
+            note.style.cssText = 'position: absolute; inset: 0; display: none; align-items: center; justify-content: center; padding: 8px; text-align: center; font-size: 11px; background: #18181b; color: #d4d4d8;';
+            box.append(player, note);
+            const video = { path, box, player, note, asked: -1, lead: 0, jumped: 0, lastJump: -5000, catching: 0, since: performance.now(), copied: false, failed: false };
+            const source = (copy) => `http://127.0.0.1:${this.port}/overlay?path=${encodeURIComponent(path)}${copy ? '&copy=1' : ''}`;
+            player.addEventListener('error', () => {
+                if (video.copied) {
+                    video.failed = true;
+                    return;
+                }
+                video.copied = true;
+                video.asked = -1;
+                video.since = performance.now();
+                player.src = source(true);
+            });
+            player.src = source(false);
+            videos.set(key, video);
+            return video;
+        },
+
+        _rest(video) {
+            if (!video.player.paused) video.player.pause();
+            if (video.box.style.visibility !== 'hidden') video.box.style.visibility = 'hidden';
+        },
+
+        _follow(video, item, t, main) {
+            const { player, box, note } = video;
+            const at = t - item.start_at;
+            if (at < -0.001 || at >= Math.min(item.duration, player.duration || Infinity) - 0.001) {
+                this._rest(video);
+                if (at < 0 && player.readyState > 0 && player.currentTime > 0.001 && !player.seeking) player.currentTime = 0;
+                return;
+            }
+            if (box.style.visibility !== 'visible') box.style.visibility = 'visible';
+            box.style.opacity = limit(item.opacity / 100, 0, 1);
+            const waits = player.readyState < 2 && performance.now() - video.since > SLOW_TO_OPEN;
+            const words = video.failed ? "This video can't be shown here" : (waits && !player.seeking ? 'Opening the video…' : '');
+            if (note.textContent !== words) note.textContent = words;
+            note.style.display = words ? 'flex' : 'none';
+            if (player.readyState < 1) return;
+            player.volume = this._volume;
+            player.muted = this._muted || !item.sound;
+            const late = at - player.currentTime;
+            if (player.ended && Math.abs(late) < LATE) return;
+            const rate = limit(main?.playbackRate || 1, 0.0625, 16);
+            if (main && !main.paused && !main.ended && !main.seeking && main.readyState >= 3) {
+                video.asked = -1;
+                if (player.seeking) return;
+                const now = performance.now();
+                if (video.jumped && now - video.jumped > 400) {
+                    video.lead = limit(video.lead + late, 0, 0.5);
+                    video.jumped = 0;
+                }
+                const most = IS_CHROME ? LATE : 0.07;
+                if (Math.abs(late) > (player.paused ? 0.05 : most) && now - video.lastJump > 1200) {
+                    video.jumped = now;
+                    video.lastJump = now;
+                    video.catching = 0;
+                    player.currentTime = Math.max(0, at + video.lead * rate);
+                }
+                if (player.paused) player.play().catch(() => {});
+                if (IS_CHROME) {
+                    if (Math.abs(late) > 0.03) video.catching = Math.sign(late) * (Math.abs(late) > 0.1 ? 0.12 : 0.05);
+                    else if (Math.abs(late) < 0.01 || Math.sign(late) !== Math.sign(video.catching)) video.catching = 0;
+                }
+                const wanted = rate * (1 + video.catching);
+                if (Math.abs(player.playbackRate - wanted) > 0.001) player.playbackRate = wanted;
+                return;
+            }
+            if (!player.paused) player.pause();
+            if (Math.abs(video.asked - at) > 0.0005 && !player.seeking) {
+                video.asked = at;
+                player.currentTime = Math.max(0, at) + 0.0005;
+            }
+        },
+
         _measure(ctx, item, width, height) {
+            if (!isStill(item)) {
+                const w = Math.max(2, even(item.size * width));
+                return { w, h: Math.max(2, even((w * item.height) / item.width)) };
+            }
             if (item.kind === 'image') {
                 const image = this._image(item.path);
                 if (!image.naturalWidth) return null;
@@ -173,7 +274,7 @@
             const step = () => {
                 if (this.edit && !document.getElementById('clip-overlay-bar') && performance.now() - this.edit.opened > 1000) this.close();
                 this._show();
-                if (this.clips.length || this.edit) {
+                if (this.clips.length || this.edit || videos.size) {
                     requestAnimationFrame(step);
                 } else {
                     this._running = false;
@@ -186,6 +287,7 @@
             const timeline = window.__hybridcutTimeline;
             if (!timeline || (!this.clips.length && !this.edit)) return null;
             const t = timeline.getCurrentTime() || 0;
+            this._time = t;
             const holds = (c) => t >= c.start - 0.001 && t < c.end - 0.001;
             const order = timeline._order || [];
             const now = order[timeline._orderIndex];
@@ -216,7 +318,10 @@
         _show() {
             const container = document.getElementById('hybridcut-canvas-container');
             const layer = document.getElementById('hybridcut-overlay-layer');
-            if (!container || !layer || !this.frame) return;
+            if (!container || !layer || !this.frame) {
+                for (const video of videos.values()) this._rest(video);
+                return;
+            }
             const items = this._itemsNow();
             const rect = this._outputRect(container);
             const edit = this.edit;
@@ -225,21 +330,65 @@
                 this._place(edit.picture, rect);
             }
             layer.style.display = items && items.length ? '' : 'none';
-            if (!items || !items.length) return;
-            this._place(layer, rect);
             const { width, height } = this.frame;
-            let canvas = layer.firstElementChild;
-            if (!canvas) {
-                canvas = document.createElement('canvas');
-                canvas.style.cssText = 'position: absolute; inset: 0; width: 100%; height: 100%;';
-                layer.appendChild(canvas);
-                this._drawn = '';
+            if (items && items.length) this._place(layer, rect);
+            const runs = [];
+            for (const item of items || []) {
+                const last = runs[runs.length - 1];
+                if (isStill(item) && Array.isArray(last)) last.push(item);
+                else runs.push(isStill(item) ? [item] : item);
             }
-            const wanted = JSON.stringify([items, width, height, this._loads]);
-            if (this._drawn === wanted) return;
-            this._drawn = wanted;
-            this._draw(canvas, items, width, height);
-            if (items === edit?.items) this._placeBoxes();
+            const shown = new Set();
+            const stills = [...layer.querySelectorAll(':scope > canvas')];
+            runs.forEach((run, i) => {
+                if (Array.isArray(run)) {
+                    let canvas = stills.shift();
+                    if (!canvas) {
+                        canvas = document.createElement('canvas');
+                        canvas.style.cssText = 'position: absolute; inset: 0; width: 100%; height: 100%;';
+                        layer.appendChild(canvas);
+                    }
+                    canvas.style.zIndex = i;
+                    canvas.style.display = '';
+                    const wanted = JSON.stringify([run, width, height, this._loads]);
+                    if (canvas._drawn === wanted) return;
+                    canvas._drawn = wanted;
+                    this._draw(canvas, run, width, height);
+                    if (items === edit?.items) this._placeBoxes();
+                    return;
+                }
+                let copy = 0;
+                while (shown.has(`${copy} ${run.path}`)) copy++;
+                const key = `${copy} ${run.path}`;
+                shown.add(key);
+                const video = this._video(key, run.path);
+                if (video.box.parentNode !== layer) layer.appendChild(video.box);
+                const place = this._spot(run, width, height);
+                const style = video.box.style;
+                style.zIndex = i;
+                style.left = `${(place.left / width) * 100}%`;
+                style.top = `${(place.top / height) * 100}%`;
+                style.width = `${(place.w / width) * 100}%`;
+                style.height = `${(place.h / height) * 100}%`;
+                this._follow(video, run, this._time, document.getElementById('hybridcut-video'));
+            });
+            for (const canvas of stills) canvas.style.display = 'none';
+            const isUsed = (path) => [...this.clips.map((c) => c.overlay), edit?.items || []].some((list) => list.some((item) => !isStill(item) && item.path === path));
+            for (const [key, video] of videos) {
+                if (shown.has(key)) continue;
+                this._rest(video);
+                if (isUsed(video.path)) continue;
+                videos.delete(key);
+                video.box.remove();
+                video.copied = true;
+                video.player.removeAttribute('src');
+                video.player.load();
+            }
+        },
+
+        _spot(item, width, height) {
+            const { w, h } = this._measure(null, item, width, height);
+            return { w, h, left: even(item.x * width - w / 2), top: even(item.y * height - h / 2) };
         },
 
         _drawBoxes() {
@@ -282,8 +431,9 @@
                 const size = this._measure(ctx, item, width, height) || { w: item.size * width, h: item.size * width };
                 const w = size.w / width;
                 const h = size.h / height;
-                box.style.left = `${(item.x - w / 2) * 100}%`;
-                box.style.top = `${(item.y - h / 2) * 100}%`;
+                const spot = isStill(item) ? null : this._spot(item, width, height);
+                box.style.left = `${(spot ? spot.left / width : item.x - w / 2) * 100}%`;
+                box.style.top = `${(spot ? spot.top / height : item.y - h / 2) * 100}%`;
                 box.style.width = `${w * 100}%`;
                 box.style.height = `${h * 100}%`;
                 const remove = box.querySelector('[data-remove]');
@@ -348,7 +498,7 @@
                 let changed;
                 if (drag.resizes) {
                     const reach = Math.hypot(e.clientX - drag.middle.x, e.clientY - drag.middle.y);
-                    const least = item.kind === 'image' ? SMALLEST_IMAGE : SMALLEST_TEXT;
+                    const least = item.kind === 'text' ? SMALLEST_TEXT : SMALLEST_IMAGE;
                     changed = { ...item, size: limit((item.size * reach) / drag.reach, least, 3) };
                 } else {
                     changed = {

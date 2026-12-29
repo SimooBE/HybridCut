@@ -181,7 +181,7 @@ pub struct Segment {
     #[serde(default)]
     pub overlay: Vec<OverlayItem>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub overlay_picture: Option<String>,
+    pub overlay_layers: Option<Vec<OverlayLayer>>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
@@ -190,6 +190,7 @@ pub enum OverlayKind {
     #[default]
     Text,
     Image,
+    Video,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -205,6 +206,12 @@ pub struct OverlayItem {
     pub y: f64,
     pub size: f64,
     pub opacity: f64,
+    pub start_at: f64,
+    pub sound: bool,
+    pub has_sound: bool,
+    pub width: u32,
+    pub height: u32,
+    pub duration: f64,
 }
 
 impl Default for OverlayItem {
@@ -220,6 +227,12 @@ impl Default for OverlayItem {
             y: 0.5,
             size: 0.1,
             opacity: 100.0,
+            start_at: 0.0,
+            sound: true,
+            has_sound: false,
+            width: 0,
+            height: 0,
+            duration: 0.0,
         }
     }
 }
@@ -229,8 +242,32 @@ impl OverlayItem {
         match self.kind {
             OverlayKind::Text => !self.text.trim().is_empty(),
             OverlayKind::Image => !self.path.is_empty(),
+            OverlayKind::Video => !self.path.is_empty() && self.width > 0 && self.height > 0,
         }
     }
+
+    pub fn plays_between(&self, start: f64, end: f64) -> bool {
+        self.kind != OverlayKind::Video || (self.start_at < end - 0.001 && self.start_at + self.duration > start + 0.001)
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct OverlayLayer {
+    pub path: String,
+    #[serde(default)]
+    pub video: Option<OverlayVideo>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct OverlayVideo {
+    pub start_at: f64,
+    pub left: i64,
+    pub top: i64,
+    pub width: i64,
+    pub height: i64,
+    pub opacity: f64,
+    pub turned: i32,
+    pub sound: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
@@ -357,7 +394,7 @@ impl Segment {
             zoom: None,
             blur: None,
             overlay: Vec::new(),
-            overlay_picture: None,
+            overlay_layers: None,
         }
     }
 

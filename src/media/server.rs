@@ -903,8 +903,15 @@ fn handle_connection(mut stream: TcpStream) {
             let _ = stream.flush();
         }
 
-        "/file" => {
+        "/file" | "/overlay" => {
             let file_path = match query_map.get("path") {
+                Some(p) if path_part == "/overlay" => match super::overlay::shown_video(p, query_map.contains_key("copy")) {
+                    Ok(shown) => shown.to_string_lossy().to_string(),
+                    Err(_) => {
+                        send_empty_response(&mut stream, 404, "Not Found", "");
+                        return;
+                    }
+                },
                 Some(p) => p.clone(),
                 None => {
                     send_empty_response(&mut stream, 400, "Bad Request", "");

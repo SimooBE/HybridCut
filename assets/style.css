@@ -556,3 +556,28 @@ html.light .hc-clip-card.is-dragging {
 .hover\:scale-115:hover {
   transform: scale(1.15);
 }
+
+#hc-tool-row .main-tool-controls {
+    min-width: max-content;
+}
+html[data-room~=less] .main-tool-controls {
+    gap: 2px;
+}
+html[data-room~=less] .hc-hud-label,
+html[data-room~=small] .hc-hud-frames,
+html[data-room~=small] .hc-cut-label,
+html[data-room~=rows] .hc-cut-frames {
+    display: none;
+}
+html[data-room~=rows] #hc-tool-row {
+    height: auto;
+    flex-wrap: wrap;
+    row-gap: 4px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+}
+html[data-room~=rows] #hc-tool-row > :nth-child(2) {
+    order: -1;
+    flex: 1 0 100%;
+    justify-content: center;
+}

@@ -1242,7 +1242,7 @@ fn create_cut_job_from_state(
             zoom: None,
             blur: None,
             overlay: Vec::new(),
-            overlay_picture: None,
+            overlay_layers: None,
         }]
     } else {
         segs.to_vec()
@@ -1556,6 +1556,7 @@ pub fn App() -> Element {
     let mut show_report_problem = use_signal(|| false);
     let mut zoom_segment_id = use_signal(|| None::<String>);
     let mut clip_tool = use_signal(|| None::<ClipTool>);
+    let mut is_overlay_hidden = use_signal(|| false);
     let open_file = use_memo(move || metadata.read().as_ref().map(|m| m.file_path.clone()));
     use_effect(move || {
         let _ = open_file.read();
@@ -4025,10 +4026,22 @@ pub fn App() -> Element {
             .or_else(|| segs.first().cloned())
     };
     let tool_clip: Option<Segment> = active_seg.clone();
+    let show_tool_clip = move |id: String, clip_start: f64| {
+        move |is_elsewhere: bool| {
+            if active_segment_id.peek().as_ref() != Some(&id) {
+                active_segment_id.set(Some(id.clone()));
+                selected_segment_ids.set(vec![id.clone()]);
+            }
+            if is_elsewhere {
+                on_seek(clip_start);
+            }
+        }
+    };
     let mut toggle_clip_tool = move |tool: ClipTool| {
         let is_open = *clip_tool.peek() == Some(tool);
         if !is_open {
             zoom_segment_id.set(None);
+            is_overlay_hidden.set(false);
         }
         clip_tool.set((!is_open).then_some(tool));
     };
@@ -4794,41 +4807,14 @@ pub fn App() -> Element {
                                 is_overlay_on: *clip_tool.read() == Some(ClipTool::Overlay) || tool_clip.as_ref().is_some_and(|s| s.has_overlay()),
                                 on_toggle_blur: move |_| toggle_clip_tool(ClipTool::Blur),
                                 on_toggle_overlay: move |_| toggle_clip_tool(ClipTool::Overlay),
-                                tool_bar: tool_clip.clone().zip(*clip_tool.read()).map(|(clip, tool)| {
-                                    let id = clip.id.clone();
-                                    let clip_start = clip.start;
-                                    let other_clips = crate::components::same_for::OtherClip::all_but(&segments.read(), &clip.id);
-                                    let on_show_clip = move |is_elsewhere: bool| {
-                                        if active_segment_id.peek().as_ref() != Some(&id) {
-                                            active_segment_id.set(Some(id.clone()));
-                                            selected_segment_ids.set(vec![id.clone()]);
-                                        }
-                                        if is_elsewhere {
-                                            on_seek(clip_start);
-                                        }
-                                    };
-                                    let on_close = move |_| clip_tool.set(None);
-                                    match tool {
-                                        ClipTool::Blur => rsx! {
-                                            crate::components::clip_blur::ClipBlurBar {
-                                                key: "{clip.id}",
-                                                other_clips: other_clips,
-                                                seg: clip.clone(),
-                                                on_apply: on_set_blur,
-                                                on_show_clip: on_show_clip,
-                                                on_close: on_close,
-                                            }
-                                        },
-                                        ClipTool::Overlay => rsx! {
-                                            crate::components::clip_overlay::ClipOverlayBar {
-                                                key: "{clip.id}",
-                                                other_clips: other_clips,
-                                                seg: clip.clone(),
-                                                on_apply: on_set_overlay,
-                                                on_show_clip: on_show_clip,
-                                                on_close: on_close,
-                                            }
-                                        },
+                                tool_bar: tool_clip.clone().filter(|_| *clip_tool.read() == Some(ClipTool::Blur)).map(|clip| rsx! {
+                                    crate::components::clip_blur::ClipBlurBar {
+                                        key: "{clip.id}",
+                                        other_clips: crate::components::same_for::OtherClip::all_but(&segments.read(), &clip.id),
+                                        on_apply: on_set_blur,
+                                        on_show_clip: show_tool_clip(clip.id.clone(), clip.start),
+                                        on_close: move |_| clip_tool.set(None),
+                                        seg: clip.clone(),
                                     }
                                 }),
                                 cut_ranges: segments
@@ -5024,6 +5010,19 @@ pub fn App() -> Element {
                                     }
                                 },
                             }
+                        }
+                    }
+
+                    if let Some(clip) = tool_clip.clone().filter(|_| *clip_tool.read() == Some(ClipTool::Overlay)) {
+                        crate::components::clip_overlay::ClipOverlayPanel {
+                            key: "{clip.id}",
+                            fps: metadata.read().as_ref().map_or(30.0, |m| m.fps),
+                            other_clips: crate::components::same_for::OtherClip::all_but(&segments.read(), &clip.id),
+                            is_hidden: is_overlay_hidden,
+                            on_apply: on_set_overlay,
+                            on_show_clip: show_tool_clip(clip.id.clone(), clip.start),
+                            on_close: move |_| clip_tool.set(None),
+                            seg: clip.clone(),
                         }
                     }
                 }

@@ -126,21 +126,34 @@ Everything inside the box is fully blurred, and the blur fades out softly around
 > [!NOTE]
 > Blur needs [Full re-encode](export-modes.md#full-re-encode). HybridCut chooses it for you. Snapshots and GIF/WebP files do not include the blur.
 
-## Put text or images on the video
+## Put text, images or a second video on the video
 
-1. Click the clip, then click the **T** icon under the video, next to Blur.
-2. Click **Add text** and type, or click **Add image** and choose a PNG, JPG or WebP file. You can add as many as you want.
+1. Click the clip, then click the Overlay icon under the video, next to Blur. A panel opens on the right.
+2. Click one of the three icons at the top of the panel: text, image (PNG, JPG or WebP) or video, for example your webcam. You can add as many as you want.
 3. Drag it to its place, and pull a corner to resize it. The small X removes it.
-4. Choose the font, style and color of a text. **Opacity** makes text and images see-through, for example for a watermark.
+4. Choose the font, style and color of a text. **Opacity** makes anything see-through, for example for a watermark.
 5. If other clips should get the same, open the **Same overlay for** list and tick them.
 6. Click **OK**.
 
+Need more room for the video? Click the small handle on the edge of the panel to hide it. You can still move and resize everything, and the handle brings the panel back.
+
 The exported video shows everything exactly where you placed it. An overlay stays on the clip from start to end. To show it for a shorter time, split the clip and add it to one part only.
 
-With zoom, crop, rotate or flip, text and images are placed on the finished picture, so they are never turned, mirrored or cut off by the crop.
+### Webcam or another video
+
+Click the video icon and choose the file. It begins where the clip begins. Two settings belong to it:
+
+- **Start at** is the time in the main video when the added video begins. Type a time or use the arrows to move it one frame. If the added video began before the main one, type a time with a minus, like `-00:00:02.500`.
+- **Sound** keeps the sound of the added video or mutes it. To hear only the added video, keep its sound and mute the clip.
+
+If you cut the main video into more clips, use **Same overlay for** and keep the same **Start at**. The added video then stays in time in every clip. A clip with a changed speed changes the added video too.
+
+### Good to know
+
+With zoom, crop, rotate or flip, everything is placed on the finished picture, so they are never turned, mirrored or cut off by the crop.
 
 > [!NOTE]
-> A project remembers where your images are. If you move or delete an image, HybridCut tells you when you export. Overlays need [Full re-encode](export-modes.md#full-re-encode). HybridCut chooses it for you.
+> A project remembers where your images and videos are. If you move or delete one, HybridCut tells you when you export. Overlays need [Full re-encode](export-modes.md#full-re-encode). HybridCut chooses it for you.
 
 ## Add clips from a list of times
 

@@ -124,7 +124,9 @@ pub fn TimecodeDisplay(
     };
 
     rsx! {
-        div { class: "h-9 flex items-center justify-center gap-2 text-xs flex-nowrap overflow-x-auto w-full select-none",
+        div {
+            class: "h-9 flex items-center justify-center gap-2 text-xs flex-nowrap overflow-x-auto w-full select-none",
+            style: "justify-content: safe center;",
             div { class: "flex items-center gap-1.5 bg-zinc-900 border border-zinc-800 rounded-lg p-1 px-2 shadow-xs shrink-0",
                 span { class: "font-bold text-teal-400", "IN" }
 
@@ -175,7 +177,7 @@ pub fn TimecodeDisplay(
                     }
                 }
 
-                div { class: "flex items-center bg-zinc-950 border border-zinc-800 focus-within:border-zinc-700 rounded px-1.5 py-0.5 ml-0.5 gap-1",
+                div { class: "hc-cut-frames flex items-center bg-zinc-950 border border-zinc-800 focus-within:border-zinc-700 rounded px-1.5 py-0.5 ml-0.5 gap-1",
                     input {
                         r#type: "text",
                         class: "w-14 bg-transparent text-center font-mono font-bold text-amber-400 focus:outline-none",
@@ -193,7 +195,7 @@ pub fn TimecodeDisplay(
                             }
                         },
                     }
-                    span { class: "text-[11px] text-zinc-400 font-medium select-none", "Frames" }
+                    span { class: "hc-cut-label text-[11px] text-zinc-400 font-medium select-none", "Frames" }
                 }
             }
 
@@ -247,7 +249,7 @@ pub fn TimecodeDisplay(
                     }
                 }
 
-                div { class: "flex items-center bg-zinc-950 border border-zinc-800 focus-within:border-zinc-700 rounded px-1.5 py-0.5 ml-0.5 gap-1",
+                div { class: "hc-cut-frames flex items-center bg-zinc-950 border border-zinc-800 focus-within:border-zinc-700 rounded px-1.5 py-0.5 ml-0.5 gap-1",
                     input {
                         r#type: "text",
                         class: "w-14 bg-transparent text-center font-mono font-bold text-amber-400 focus:outline-none",
@@ -265,7 +267,7 @@ pub fn TimecodeDisplay(
                             }
                         },
                     }
-                    span { class: "text-[11px] text-zinc-400 font-medium select-none", "Frames" }
+                    span { class: "hc-cut-label text-[11px] text-zinc-400 font-medium select-none", "Frames" }
                 }
             }
         }
