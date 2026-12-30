@@ -5023,6 +5023,48 @@ mod tests {
     }
 
     #[test]
+    fn the_sound_fade_ends_with_the_clip() {
+        let folder = std::env::temp_dir().join(format!("sound fade {}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let main = folder.join("main.mp4").to_string_lossy().to_string();
+        let made = Command::new(get_ffmpeg_path())
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=320x180:r=30:d=24", "-f", "lavfi", "-i", "sine=f=400:r=48000:d=24"])
+            .args(["-af", "volume=4", "-c:v", "libx264", "-g", "90", "-pix_fmt", "yuv420p", "-c:a", "aac", &main])
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let metadata = crate::components::modals::batch_modal::probe_metadata(&main).unwrap();
+        for mode in ["fast", "smart", "accurate"] {
+            for speed in [1.0, 2.0] {
+                let mut settings = ExportSettings::default();
+                settings.mode = mode.to_string();
+                settings.audio_fade_ms = 500;
+                settings.output_dir = folder.to_string_lossy().to_string();
+                settings.save_in_source_dir = false;
+                let mut clip = Segment::new("clip", "Clip", 10.6, 16.6, "#14b8a6");
+                clip.speed = speed;
+                let created = execute_cut_job(&settings, &main, &[clip], &metadata, |_| {}).unwrap();
+                let out = Command::new(get_ffmpeg_path())
+                    .args(["-v", "error", "-i", &created[0], "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-f", "f32le", "-"])
+                    .output()
+                    .unwrap();
+                let sound: Vec<f32> = out.stdout.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+                let peak = |from: f64, to: f64| {
+                    let at = |t: f64| ((t * 48000.0) as usize).min(sound.len());
+                    sound[at(from)..at(to)].iter().fold(0.0f32, |most, v| most.max(v.abs()))
+                };
+                let length = sound.len() as f64 / 48000.0;
+                let name = format!("{mode} {speed}x, {length:.2} s");
+                assert!(peak(0.0, 0.05) < 0.1, "{name}: loud start");
+                assert!(peak(0.7, 0.8) > 0.3, "{name}: quiet after the fade in");
+                assert!(peak(length - 0.8, length - 0.7) > 0.3, "{name}: silent before the end");
+                assert!(peak(length - 0.04, length) < 0.1, "{name}: loud end");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
     fn white_text_has_normal_brightness_in_hdr() {
         use crate::media::video_colors::{Hdr, VideoColors};
         let picture = std::env::temp_dir().join(format!("overlay_white_{}.png", std::process::id()));
