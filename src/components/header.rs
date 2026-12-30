@@ -824,7 +824,7 @@ pub fn Header(
                                         r#type: "button",
                                         key: "{lbl}",
                                         class: if (zoom_factor - factor).abs() < 0.02 {
-                                            "py-1 rounded text-[11px] font-mono font-bold bg-teal-500/20 text-teal-300 border border-teal-500/40 shadow-xs cursor-pointer"
+                                            "py-1 rounded text-[11px] font-mono font-bold bg-zinc-700 text-zinc-100 border border-zinc-600 shadow-xs cursor-pointer"
                                         } else {
                                             "py-1 rounded text-[11px] font-mono font-medium text-zinc-400 hover:text-white hover:bg-zinc-800 border border-transparent transition cursor-pointer"
                                         },

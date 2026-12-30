@@ -372,9 +372,9 @@ pub fn Timeline(
     let has_keyframes = keyframes.len() > 1;
 
     let film_btn_class = if *timeline_view.read() == "thumbnails" {
-        "p-1 rounded transition ml-1 bg-teal-600/30 text-teal-400 cursor-pointer"
+        "p-1 rounded transition ml-1 bg-zinc-700 text-zinc-100 cursor-pointer"
     } else if thumbnails_loading {
-        "p-1 rounded transition ml-1 bg-teal-600/30 text-teal-400 animate-pulse cursor-pointer"
+        "p-1 rounded transition ml-1 bg-zinc-700 text-zinc-100 animate-pulse cursor-pointer"
     } else {
         "p-1 rounded transition ml-1 hover:bg-zinc-800 text-zinc-300 cursor-pointer"
     };
@@ -388,9 +388,9 @@ pub fn Timeline(
     };
 
     let wave_btn_class = if *timeline_view.read() == "waveform" {
-        "p-1 rounded transition ml-1 bg-teal-600/30 text-teal-400 hover:bg-teal-600/40 cursor-pointer"
+        "p-1 rounded transition ml-1 bg-zinc-700 text-zinc-100 cursor-pointer"
     } else if waveform_loading {
-        "p-1 rounded transition ml-1 bg-teal-600/30 text-teal-400 animate-pulse cursor-pointer"
+        "p-1 rounded transition ml-1 bg-zinc-700 text-zinc-100 animate-pulse cursor-pointer"
     } else {
         "p-1 rounded transition ml-1 hover:bg-zinc-800 text-zinc-300 cursor-pointer"
     };

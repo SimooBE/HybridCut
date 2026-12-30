@@ -1181,7 +1181,7 @@ pub fn VideoPlayer(
                                 r#type: "button",
                                 disabled: !has_cuts,
                                 class: if skip_gaps_on {
-                                    "relative w-7 h-7 flex items-center justify-center rounded-lg transition cursor-pointer border shadow-xs active:scale-95 bg-teal-500/20 text-teal-300 border-teal-500/50 hover:bg-teal-500/30"
+                                    "relative w-7 h-7 flex items-center justify-center rounded-lg transition cursor-pointer border shadow-xs active:scale-95 bg-zinc-700 text-zinc-100 border-zinc-600"
                                 } else {
                                     "relative w-7 h-7 flex items-center justify-center rounded-lg transition cursor-pointer border shadow-xs active:scale-95 bg-zinc-950 text-zinc-400 hover:text-zinc-200 border-zinc-700 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed"
                                 },
@@ -1251,7 +1251,7 @@ pub fn VideoPlayer(
                                     button {
                                         r#type: "button",
                                         class: if tracks_open || has_custom_track {
-                                            "relative w-7 h-7 flex items-center justify-center rounded-lg transition cursor-pointer border shadow-xs active:scale-95 bg-teal-500/20 text-teal-300 border-teal-500/50 hover:bg-teal-500/30 z-50"
+                                            "relative w-7 h-7 flex items-center justify-center rounded-lg transition cursor-pointer border shadow-xs active:scale-95 bg-zinc-700 text-zinc-100 border-zinc-600 z-50"
                                         } else {
                                             "relative w-7 h-7 flex items-center justify-center rounded-lg transition cursor-pointer border shadow-xs active:scale-95 bg-zinc-950 text-zinc-400 hover:text-zinc-200 border-zinc-700 hover:bg-zinc-800 z-50"
                                         },
@@ -1380,7 +1380,7 @@ pub fn VideoPlayer(
                         rsx! {
                             div {
                                 class: if crop_mode != "original" {
-                                    "relative w-7 h-7 flex items-center justify-center rounded-lg transition cursor-pointer border shadow-xs bg-teal-500/20 text-teal-300 border-teal-500/50 hover:bg-teal-500/30"
+                                    "relative w-7 h-7 flex items-center justify-center rounded-lg transition cursor-pointer border shadow-xs bg-zinc-700 text-zinc-100 border-zinc-600"
                                 } else {
                                     "relative w-7 h-7 flex items-center justify-center rounded-lg transition cursor-pointer border shadow-xs bg-zinc-950 text-zinc-400 hover:text-zinc-200 border-zinc-700 hover:bg-zinc-800"
                                 },
@@ -1423,7 +1423,7 @@ pub fn VideoPlayer(
                         r#type: "button",
                         disabled: cut_ranges.is_empty(),
                         class: if is_blur_on {
-                            "relative w-7 h-7 flex items-center justify-center rounded-lg transition cursor-pointer border shadow-xs active:scale-95 bg-teal-500/20 text-teal-300 border-teal-500/50 hover:bg-teal-500/30"
+                            "relative w-7 h-7 flex items-center justify-center rounded-lg transition cursor-pointer border shadow-xs active:scale-95 bg-zinc-700 text-zinc-100 border-zinc-600"
                         } else {
                             "relative w-7 h-7 flex items-center justify-center rounded-lg transition cursor-pointer border shadow-xs active:scale-95 bg-zinc-950 text-zinc-400 hover:text-zinc-200 border-zinc-700 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed"
                         },
@@ -1450,7 +1450,7 @@ pub fn VideoPlayer(
                         r#type: "button",
                         disabled: cut_ranges.is_empty(),
                         class: if is_overlay_on {
-                            "relative w-7 h-7 flex items-center justify-center rounded-lg transition cursor-pointer border shadow-xs active:scale-95 bg-teal-500/20 text-teal-300 border-teal-500/50 hover:bg-teal-500/30"
+                            "relative w-7 h-7 flex items-center justify-center rounded-lg transition cursor-pointer border shadow-xs active:scale-95 bg-zinc-700 text-zinc-100 border-zinc-600"
                         } else {
                             "relative w-7 h-7 flex items-center justify-center rounded-lg transition cursor-pointer border shadow-xs active:scale-95 bg-zinc-950 text-zinc-400 hover:text-zinc-200 border-zinc-700 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed"
                         },
@@ -1476,10 +1476,10 @@ pub fn VideoPlayer(
                     button {
                         r#type: "button",
                         class: if *show_color_panel.read() {
-                            "relative w-7 h-7 flex items-center justify-center rounded-lg transition cursor-pointer border shadow-xs active:scale-95 bg-teal-500/20 text-teal-300 border-teal-500/50 hover:bg-teal-500/30"
+                            "relative w-7 h-7 flex items-center justify-center rounded-lg transition cursor-pointer border shadow-xs active:scale-95 bg-zinc-700 text-zinc-100 border-zinc-600"
                         } else {
                             if color_grade.is_active() {
-                                "relative w-7 h-7 flex items-center justify-center rounded-lg transition cursor-pointer border shadow-xs active:scale-95 bg-teal-500/15 text-teal-300 border-teal-500/40 hover:bg-teal-500/25"
+                                "relative w-7 h-7 flex items-center justify-center rounded-lg transition cursor-pointer border shadow-xs active:scale-95 bg-zinc-700 text-zinc-100 border-zinc-600"
                             } else {
                                 "relative w-7 h-7 flex items-center justify-center rounded-lg transition cursor-pointer border shadow-xs active:scale-95 bg-zinc-950 text-zinc-400 hover:text-zinc-200 border-zinc-700 hover:bg-zinc-800"
                             }
@@ -1516,7 +1516,7 @@ pub fn VideoPlayer(
                     button {
                         r#type: "button",
                         class: if norm_deg != 0 {
-                            "w-7 h-7 flex items-center justify-center rounded-lg transition cursor-pointer border shadow-xs active:scale-90 bg-teal-500/20 text-teal-300 border-teal-500/50 hover:bg-teal-500/30"
+                            "w-7 h-7 flex items-center justify-center rounded-lg transition cursor-pointer border shadow-xs active:scale-90 bg-zinc-700 text-zinc-100 border-zinc-600"
                         } else {
                             "w-7 h-7 flex items-center justify-center rounded-lg transition cursor-pointer border shadow-xs active:scale-90 bg-zinc-950 text-zinc-400 hover:text-zinc-200 border-zinc-700 hover:bg-zinc-800"
                         },

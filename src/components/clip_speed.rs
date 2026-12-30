@@ -81,7 +81,7 @@ pub fn ClipSpeedBox(
                     r#type: "submit",
                     disabled: chosen.is_none(),
                     class: "rounded-md bg-[#e2ff22] hover:bg-[#a7cb12] text-black px-2.5 py-1.5 text-[11px] font-bold transition disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer",
-                    "OK"
+                    "Apply"
                 }
             }
 

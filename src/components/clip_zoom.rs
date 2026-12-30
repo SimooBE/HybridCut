@@ -126,7 +126,7 @@ pub fn ClipZoomBox(
                 button {
                     r#type: "submit",
                     class: "flex-1 h-7 rounded-md bg-[#e2ff22] hover:bg-[#a7cb12] text-black text-xs font-bold transition cursor-pointer",
-                    "OK"
+                    "Apply"
                 }
             }
         }

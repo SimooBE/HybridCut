@@ -328,7 +328,7 @@ fn CutCard(
                         r#type: "button",
                         title: "Loop clip from its Out point",
                         class: if is_extending {
-                            "p-0.5 rounded transition cursor-pointer bg-teal-500/20 text-teal-300"
+                            "p-0.5 rounded transition cursor-pointer bg-zinc-700 text-zinc-100"
                         } else {
                             "p-0.5 rounded transition cursor-pointer text-zinc-400 hover:bg-zinc-800 hover:text-teal-400"
                         },
@@ -419,7 +419,7 @@ fn CutCard(
                         r#type: "button",
                         title: "Change speed",
                         class: if seg.has_speed() || is_speed_open {
-                            "p-0.5 rounded transition cursor-pointer text-teal-400 hover:bg-zinc-800"
+                            "p-0.5 rounded transition cursor-pointer bg-zinc-700 text-zinc-100"
                         } else {
                             "p-0.5 rounded transition cursor-pointer text-zinc-500 hover:text-zinc-300 hover:bg-zinc-800"
                         },
@@ -449,7 +449,7 @@ fn CutCard(
                         r#type: "button",
                         title: if let Some(z) = zoomed { "Zoom ({z.percent()}%)" } else { "Zoom" },
                         class: if zoomed.is_some() || is_zoom_open {
-                            "p-0.5 rounded transition cursor-pointer text-teal-400 hover:bg-zinc-800"
+                            "p-0.5 rounded transition cursor-pointer bg-zinc-700 text-zinc-100"
                         } else {
                             "p-0.5 rounded transition cursor-pointer text-zinc-500 hover:text-zinc-300 hover:bg-zinc-800"
                         },

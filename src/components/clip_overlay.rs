@@ -432,7 +432,7 @@ pub fn ClipOverlayPanel(
                 button {
                     r#type: "submit",
                     class: "w-full h-8 rounded-md bg-[#e2ff22] hover:bg-[#a7cb12] text-black text-xs font-bold transition cursor-pointer",
-                    "OK"
+                    "Apply"
                 }
             }
         }

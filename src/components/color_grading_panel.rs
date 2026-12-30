@@ -78,9 +78,9 @@ pub fn ColorGradingPanel(
     let deck_style = "position: fixed; z-index: 50; top: 50%; left: 50%; transform: translate(calc(-50% + var(--deck-dx, 0px)), calc(-50% + var(--deck-dy, 0px))); width: 560px; max-width: calc(100vw - 32px);";
 
     let btn = "px-2.5 py-1 rounded-md text-[11px] font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer transition";
-    let btn_on = "px-2.5 py-1 rounded-md text-[11px] font-medium bg-teal-500/15 text-teal-300 border border-teal-500/40 cursor-pointer transition";
+    let btn_on = "px-2.5 py-1 rounded-md text-[11px] font-medium bg-zinc-700 text-zinc-100 border border-zinc-600 cursor-pointer transition";
     let icon_btn = "p-1.5 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 cursor-pointer transition";
-    let icon_btn_on = "p-1.5 rounded-md bg-teal-500/15 text-teal-300 cursor-pointer transition";
+    let icon_btn_on = "p-1.5 rounded-md bg-zinc-700 text-zinc-100 cursor-pointer transition";
 
     rsx! {
         div {

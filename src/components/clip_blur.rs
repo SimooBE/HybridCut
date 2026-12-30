@@ -120,7 +120,7 @@ pub fn ClipBlurBar(
                 button {
                     r#type: "submit",
                     class: "h-7 px-5 rounded-md bg-[#e2ff22] hover:bg-[#a7cb12] text-black text-xs font-bold transition cursor-pointer",
-                    "OK"
+                    "Apply"
                 }
                 button {
                     r#type: "button",

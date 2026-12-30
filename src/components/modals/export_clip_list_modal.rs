@@ -161,7 +161,7 @@ pub fn ExportClipListModal(segments: Vec<Segment>, fps: f64, video_name: String,
                                 key: "{id}",
                                 onclick: move |_| format.set(id.to_string()),
                                 class: if current == *id {
-                                    "px-3 py-1.5 text-xs font-semibold rounded-md border border-teal-500 text-zinc-100 bg-teal-500/10 cursor-pointer"
+                                    "px-3 py-1.5 text-xs font-semibold rounded-md border border-zinc-600 text-zinc-100 bg-zinc-700 cursor-pointer"
                                 } else {
                                     "px-3 py-1.5 text-xs font-medium rounded-md border border-zinc-700 text-zinc-400 hover:text-zinc-100 cursor-pointer"
                                 },

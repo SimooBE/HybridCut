@@ -83,7 +83,7 @@ Sometimes it is easier to mark what you *don't* want, such as the ads in a recor
 ## Make a clip faster or slower
 
 1. Click the speed icon on the clip, next to the sound icon.
-2. Pick a speed, or type your own from 0.1 to 10, and click **OK**.
+2. Pick a speed, or type your own from 0.1 to 10, and click **Apply**.
 
 The card then shows the speed and the new length. Voices keep their normal pitch, and the player plays the clip at its new speed. Pick **Normal** to undo it.
 
@@ -100,7 +100,7 @@ Switch on **Apply to all clips** to give every clip the same speed.
 2. Move the slider, or scroll on the video, to zoom in.
 3. Drag the video until you see the part you want.
 4. If other clips should get the same zoom, open the **Same zoom for** list and tick them.
-5. Click **OK**.
+5. Click **Apply**.
 
 What you see in the player is what you get. Clips you did not tick stay as they are, and the exported video keeps its full size. To undo it, open Zoom again and click **Remove zoom**.
 
@@ -116,7 +116,7 @@ To zoom in on one moment only, make that moment its own clip first.
 3. Drag a box to move it, or pull its edges to resize it. The small X removes it.
 4. Move the **Strength** slider until nobody can recognize what is behind it.
 5. If other clips should get the same blur, open the **Same blur for** list and tick them.
-6. Click **OK**.
+6. Click **Apply**.
 
 Everything inside the box is fully blurred, and the blur fades out softly around it. To undo it, open Blur again and click **Remove blur**.
 
@@ -133,7 +133,7 @@ Everything inside the box is fully blurred, and the blur fades out softly around
 3. Drag it to its place, and pull a corner to resize it. The small X removes it.
 4. Choose the font, style and color of a text. **Opacity** makes anything see-through, for example for a watermark.
 5. If other clips should get the same, open the **Same overlay for** list and tick them.
-6. Click **OK**.
+6. Click **Apply**.
 
 Need more room for the video? Click the small handle on the edge of the panel to hide it. You can still move and resize everything, and the handle brings the panel back.
 
